@@ -1,0 +1,286 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Linq;
+
+namespace BuildingRegulationReview.Application.Documentation;
+
+/// <summary>Whether an update keeps where the user put things.</summary>
+public enum SheetLayoutMode
+{
+    /// <summary>
+    /// The default: a viewport the user moved stays where they moved it
+    /// (spec 12.3「更新時應保留位置」).
+    /// </summary>
+    KeepManualPositions,
+
+    /// <summary>「重新排版」: the template decides everything again (spec 12.3).</summary>
+    Relayout
+}
+
+/// <summary>
+/// Where every viewport of one sheet goes, and everything wrong with that (spec 12.3「建立前顯示
+/// 視埠位置預覽與碰撞檢查」, spec 12.4).
+/// </summary>
+/// <remarks>
+/// <para>
+/// A layout is a pure function of the template, the content's own minimum sizes and the positions
+/// the user has moved things to. Nothing here opens a document, so both halves of the P4-T01 exit
+/// criterion — the settings schema and the collision rule — are assertable with no Revit running,
+/// and the preview window, the sheet builder and the MCP tool all read the same answer.
+/// </para>
+/// <para>
+/// The automatic layout never puts a viewport off the paper or on top of another one: it shrinks a
+/// column's slots to share the paper and reports <see cref="SheetLayoutIssueKind.DoesNotFit"/>
+/// instead of overflowing. So an overlap or an out-of-bounds slot always came from a position
+/// somebody moved — which is exactly when the user needs to be told.
+/// </para>
+/// </remarks>
+public sealed class SheetLayout
+{
+    private readonly IReadOnlyDictionary<string, ViewportSlot> _byKey;
+
+    private SheetLayout(SheetLayoutTemplate template, IEnumerable<ViewportSlot> slots, IEnumerable<SheetLayoutIssue>? reported = null)
+    {
+        Template = template;
+        Slots = new ReadOnlyCollection<ViewportSlot>(slots.ToList());
+        _byKey = new ReadOnlyDictionary<string, ViewportSlot>(
+            Slots.ToDictionary(slot => slot.Key, StringComparer.Ordinal));
+        Issues = new ReadOnlyCollection<SheetLayoutIssue>(
+            Inspect(template, Slots).Concat(reported ?? Array.Empty<SheetLayoutIssue>()).ToList());
+    }
+
+    public SheetLayoutTemplate Template { get; }
+
+    /// <summary>The viewports in the order they were asked for, which is the order the preview lists.</summary>
+    public IReadOnlyList<ViewportSlot> Slots { get; }
+
+    /// <summary>Everything wrong, blocking first.</summary>
+    public IReadOnlyList<SheetLayoutIssue> Issues { get; }
+
+    public IEnumerable<SheetLayoutIssue> BlockingIssues => Issues.Where(issue => issue.IsBlocking);
+    public IEnumerable<SheetLayoutIssue> Warnings => Issues.Where(issue => !issue.IsBlocking);
+
+    /// <summary>
+    /// Whether the sheet may be built. A warning does not stop it; spec 12.4 only insists the user
+    /// be given something they can act on.
+    /// </summary>
+    public bool CanBePlaced => !Issues.Any(issue => issue.IsBlocking);
+
+    public ViewportSlot? Slot(string? key) =>
+        key is not null && _byKey.TryGetValue(key.Trim(), out var slot) ? slot : null;
+
+    public IEnumerable<SheetLayoutIssue> IssuesOf(SheetLayoutIssueKind kind) => Issues.Where(issue => issue.Kind == kind);
+
+    /// <summary>True when any viewport sits where the user put it rather than where the template would.</summary>
+    public bool HasManualPositions => Slots.Any(slot => slot.Placement == SheetSlotPlacement.Manual);
+
+    /// <summary>What the preview's status line says.</summary>
+    public string Summary
+    {
+        get
+        {
+            var blocking = Issues.Count(issue => issue.IsBlocking);
+            var warnings = Issues.Count - blocking;
+            if (Slots.Count == 0) return "這張圖紙沒有要放上去的視圖。";
+
+            var head = string.Format(CultureInfo.InvariantCulture, "圖紙上 {0} 個視埠", Slots.Count);
+            if (blocking == 0 && warnings == 0) return head + "，沒有重疊或超出邊界的問題。";
+            if (blocking == 0) return string.Format(CultureInfo.InvariantCulture, "{0}，{1} 項提醒。", head, warnings);
+            return string.Format(CultureInfo.InvariantCulture, "{0}，{1} 項必須處理、{2} 項提醒。", head, blocking, warnings);
+        }
+    }
+
+    /// <summary>
+    /// The same sheet with one viewport moved, re-checked. This is what dragging a box in the
+    /// preview produces, so the preview cannot disagree with the sheet builder about what collides.
+    /// </summary>
+    public SheetLayout WithSlotMovedTo(string key, double centerXMm, double centerYMm)
+    {
+        var target = Slot(key) ?? throw new ArgumentException($"這張圖紙沒有「{key}」這個視埠。", nameof(key));
+
+        return new SheetLayout(
+            Template,
+            Slots.Select(slot => ReferenceEquals(slot, target) ? slot.MovedTo(centerXMm, centerYMm) : slot));
+    }
+
+    /// <summary>
+    /// The same layout carrying what only the adapter could find out: a view Revit will not place,
+    /// or one that is already on another sheet (spec 12.4).
+    /// </summary>
+    public SheetLayout WithReportedIssues(IEnumerable<SheetLayoutIssue>? issues)
+    {
+        var list = (issues ?? Array.Empty<SheetLayoutIssue>()).Where(issue => issue is not null).ToList();
+        return list.Count == 0 ? this : new SheetLayout(Template, Slots, Issues.Concat(list));
+    }
+
+    /// <summary>
+    /// Works out where everything goes. The plan takes its column, everything else stacks down the
+    /// other one in the order it was asked for, and a viewport the user has moved keeps its place
+    /// unless <paramref name="mode"/> says to lay the sheet out again.
+    /// </summary>
+    /// <param name="manualRegions">
+    /// Where the user has moved a slot to, keyed by <see cref="SheetSlotRequest.Key"/> — read back
+    /// from the sheet, so an update does not undo a move (spec 12.3). A key the requests do not
+    /// mention is ignored: the slot is no longer on this sheet.
+    /// </param>
+    public static SheetLayout Arrange(
+        SheetLayoutTemplate template,
+        IEnumerable<SheetSlotRequest> requests,
+        IReadOnlyDictionary<string, SheetRegion>? manualRegions = null,
+        SheetLayoutMode mode = SheetLayoutMode.KeepManualPositions)
+    {
+        if (template is null) throw new ArgumentNullException(nameof(template));
+        if (requests is null) throw new ArgumentNullException(nameof(requests));
+        if (!Enum.IsDefined(typeof(SheetLayoutMode), mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+
+        var ordered = requests.Where(request => request is not null).Select(template.Resolve).ToList();
+        if (ordered.Select(request => request.Key).Distinct(StringComparer.Ordinal).Count() != ordered.Count)
+            throw new ArgumentException("Two viewports cannot share a slot key.", nameof(requests));
+
+        var manual = new Dictionary<string, SheetRegion>(StringComparer.Ordinal);
+        if (mode == SheetLayoutMode.KeepManualPositions && manualRegions is not null)
+            foreach (var request in ordered)
+                if (manualRegions.TryGetValue(request.Key, out var region) && !region.IsEmpty)
+                    manual[request.Key] = region;
+
+        var automatic = ordered.Where(request => !manual.ContainsKey(request.Key)).ToList();
+        var content = template.ContentRegion;
+
+        var placed = new Dictionary<string, ViewportSlot>(StringComparer.Ordinal);
+        foreach (var pair in manual)
+        {
+            var request = ordered.First(candidate => string.Equals(candidate.Key, pair.Key, StringComparison.Ordinal));
+            placed[pair.Key] = new ViewportSlot(request, pair.Value, SheetSlotPlacement.Manual);
+        }
+
+        var plans = automatic.Where(request => request.Kind == SheetSlotKind.ReviewPlan).ToList();
+        var others = automatic.Where(request => request.Kind != SheetSlotKind.ReviewPlan).ToList();
+        var (planColumn, sideColumn) = Columns(template, content, plans.Count > 0, others.Count > 0);
+
+        foreach (var slot in Stack(planColumn, plans, template.GapMm)) placed[slot.Key] = slot;
+        foreach (var slot in Stack(sideColumn, others, template.GapMm)) placed[slot.Key] = slot;
+
+        return new SheetLayout(template, ordered.Select(request => placed[request.Key]));
+    }
+
+    /// <summary>
+    /// Splits the content into the plan column and the column everything else stacks down. Whichever
+    /// of the two has nothing in it is not kept back: a sheet with no legend gives the whole content
+    /// region to the plan.
+    /// </summary>
+    private static (SheetRegion Plan, SheetRegion Side) Columns(
+        SheetLayoutTemplate template,
+        SheetRegion content,
+        bool hasPlan,
+        bool hasOthers)
+    {
+        if (content.IsEmpty) return (content, content);
+        if (!hasOthers) return (content, SheetRegion.Empty);
+        if (!hasPlan) return (SheetRegion.Empty, content);
+
+        var gap = Math.Min(template.GapMm, content.WidthMm);
+        var available = content.WidthMm - gap;
+        var planWidth = available * template.PlanWidthFraction;
+        var sideWidth = available - planWidth;
+
+        return (
+            new SheetRegion(content.LeftMm, content.BottomMm, planWidth, content.HeightMm),
+            new SheetRegion(content.LeftMm + planWidth + gap, content.BottomMm, sideWidth, content.HeightMm));
+    }
+
+    /// <summary>
+    /// Fills one column from the top down. Each slot gets the height its content asked for plus a
+    /// share of whatever is left over; when the column cannot even give every slot its minimum, the
+    /// slots share the column in proportion to what they asked for and the layout reports
+    /// <see cref="SheetLayoutIssueKind.DoesNotFit"/> for the ones that came out too small.
+    /// </summary>
+    /// <remarks>
+    /// Shrinking rather than overflowing is what keeps the automatic layout honest: everything stays
+    /// inside the content region, so an overlap or an off-paper viewport can only have come from a
+    /// manual position, and the one real problem — not enough paper — is reported once per slot
+    /// instead of three times in three different words.
+    /// </remarks>
+    private static IEnumerable<ViewportSlot> Stack(SheetRegion column, IReadOnlyList<SheetSlotRequest> requests, double gapMm)
+    {
+        if (requests.Count == 0) yield break;
+
+        if (column.IsEmpty)
+        {
+            foreach (var request in requests)
+                yield return new ViewportSlot(request, new SheetRegion(column.LeftMm, column.BottomMm, 0, 0));
+            yield break;
+        }
+
+        // A column too short for the gaps themselves gets no gaps: a readable stack is already out
+        // of the question, and spilling off the bottom of the paper would hide the real problem.
+        var totalGap = gapMm * (requests.Count - 1);
+        var gap = totalGap < column.HeightMm ? gapMm : 0;
+        var available = column.HeightMm - (gap * (requests.Count - 1));
+
+        // Every weight is positive — SheetLayoutTemplate.Resolve has already floored the minimums,
+        // and the tolerance floor here means even a caller that skipped that cannot turn a share
+        // into a division by zero or hand a slot a strip of nothing.
+        var minimums = requests
+            .Select(request => Math.Max(SheetRegion.TouchToleranceMm, request.MinHeightMm))
+            .ToList();
+        var minimumSum = minimums.Sum();
+        var slack = Math.Max(0, available - minimumSum);
+        var heights = new double[requests.Count];
+
+        for (var i = 0; i < requests.Count; i++)
+            heights[i] = minimumSum <= available
+                ? minimums[i] + (slack * (minimums[i] / minimumSum))
+                : available * (minimums[i] / minimumSum);
+
+        var top = column.TopMm;
+        for (var i = 0; i < requests.Count; i++)
+        {
+            // The last slot is closed off on the column's own edge so rounding cannot leave a sliver
+            // of paper unused — or, worse, push the stack a hair past the bottom.
+            var bottom = i == requests.Count - 1 ? column.BottomMm : top - heights[i];
+            yield return new ViewportSlot(
+                requests[i],
+                new SheetRegion(column.LeftMm, bottom, column.WidthMm, Math.Max(0, top - bottom)));
+            top = bottom - gap;
+        }
+    }
+
+    /// <summary>
+    /// Everything wrong with a set of placed slots, whoever placed them. Blocking first, and in a
+    /// fixed order within that, so the same layout always reports the same list.
+    /// </summary>
+    private static IEnumerable<SheetLayoutIssue> Inspect(SheetLayoutTemplate template, IReadOnlyList<ViewportSlot> slots)
+    {
+        var issues = new List<SheetLayoutIssue>();
+        var optional = slots.Where(slot => slot.IsOptional).ToList();
+
+        // A sheet with nowhere to lay anything out is one problem, not one per viewport: it is
+        // reported on its own, and the slots it left with no region are not then also reported as
+        // too small. Every other slot that came out below its minimum is.
+        var noContentRegion = template.ContentRegion.IsEmpty &&
+            slots.Any(slot => slot.Placement == SheetSlotPlacement.Automatic);
+        if (noContentRegion) issues.Add(SheetLayoutIssue.NoContentRegion(template));
+
+        foreach (var slot in slots.Where(slot =>
+                     slot.IsBelowMinimum && !(noContentRegion && slot.Region.IsEmpty)))
+            issues.Add(SheetLayoutIssue.DoesNotFit(slot, optional));
+
+        foreach (var slot in slots.Where(slot => !template.Paper.Contains(slot.Region) && !slot.Region.IsEmpty))
+            issues.Add(SheetLayoutIssue.OutsidePaper(slot, template));
+
+        for (var i = 0; i < slots.Count; i++)
+            for (var j = i + 1; j < slots.Count; j++)
+                if (slots[i].Region.Overlaps(slots[j].Region))
+                    issues.Add(SheetLayoutIssue.Overlap(slots[i], slots[j]));
+
+        foreach (var slot in slots)
+            foreach (var reserved in template.ReservedRegions.Where(reserved => slot.Region.Overlaps(reserved)))
+                issues.Add(SheetLayoutIssue.TitleBlockReserved(slot, reserved));
+
+        return issues.OrderBy(issue => issue.IsBlocking ? 0 : 1);
+    }
+
+    public override string ToString() => Summary;
+}

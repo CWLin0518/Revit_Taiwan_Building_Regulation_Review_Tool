@@ -102,7 +102,7 @@
 | 文字輸入、色彩選擇 | 同上的 `TextPromptWindow`、`ZoneColorPickerWindow` | 簡單輸入對話框 |
 | 檢討結果視窗 | `FireReview/FireReviewWindow.cs` | 前置檢查、進度／取消、檢討表、明細、覆寫、日誌；新工具的結果視窗以它為範本 |
 | 人工覆寫對話框 | `FireReview/FireReviewOverrideDialog.cs` | 覆寫原因與註解 |
-| 排版預覽 | `Article164LayoutPreviewWindow`、`Article164TitleBlockWindow` | 圖說排版、圖框與文字大小（之後出圖工具應抽成共用） |
+| 排版預覽 | `Article164LayoutPreviewWindow`、`Article164TitleBlockWindow` | 圖說排版、圖框與文字大小。視窗本身還沒抽成共用；排版與碰撞的邏輯已經在 §4.2 的 `Application/Documentation`，抽共用時視窗只負責顯示與拖曳，不要再自己算一套 |
 
 ### 4.2 Application／Domain
 
@@ -115,6 +115,8 @@
 | 前置檢查 | `ReviewReadiness`、`ReviewPreconditions` | 阻擋／提醒＋修正方式 |
 | 失效判定 | `ReviewStaleness`、`ReviewRunValidity`、`ReviewBaselineBuilder` | 模型或規則變動後標示需更新 |
 | 檢討視圖標示 | `ReviewMarkup`、`Revit/Reviews/RevitReviewViewMarker` | 在專用視圖塗色、標示未符合 |
+| 圖說版面與碰撞 | `Application/Documentation/SheetRegion`、`SheetLayoutTemplate`、`SheetSlotRequest`、`ViewportSlot`、`SheetLayout`、`SheetLayoutIssue` | 紙張（公釐）、自動排版、保留人工位置、重新排版、重疊／超出邊界／放不下的可操作錯誤 |
+| 圖說內容模型 | `Application/Documentation/ReviewSummaryRow`、`ReviewLegendModel`、`DocumentationSettings` | 摘要列（拒收不可追溯文字）、四區圖例與所需紙張估算、樣板設定 |
 | 檢討套件 | `Domain/ReviewPackages/ReviewPackage`、`IReviewPackageRepository` | 來源視圖與衍生視圖的關聯、狀態 |
 | 工具產生元素的標記與命名 | `Revit/WriteBack/ManagedElementMark`、`ReviewOutputNaming` | 重跑時找回自己建立的元素，不碰使用者的 |
 | 結果型別與錯誤 | `Domain/Common/Result`、`Error`、`Diagnostics/ReviewErrorCode`、`ReviewLog` | 預期內失敗、錯誤碼、日誌 |

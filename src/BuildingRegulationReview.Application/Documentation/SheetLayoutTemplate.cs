@@ -1,0 +1,184 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Linq;
+
+namespace BuildingRegulationReview.Application.Documentation;
+
+/// <summary>
+/// The paper a sheet is laid out on and the rules the automatic layout follows (spec 12.3「內容可由
+/// 配置檔定義」).
+/// </summary>
+/// <remarks>
+/// <para>
+/// The template is settings, not geometry that was measured: the defaults describe an A1 sheet with
+/// the title block strip down the right-hand edge, which is what a Taiwanese 建築 drawing set almost
+/// always is. The adapter that opens the real title block replaces <see cref="ReservedRegions"/>
+/// with the strip it measured (<see cref="WithPaper"/>, <see cref="WithReserved"/>) rather than
+/// trusting the default — a project with its own title block is the normal case, not an exception.
+/// </para>
+/// <para>
+/// Nothing here reads a document, so the whole layout rule — including what happens when the
+/// content does not fit — is assertable with no Revit open (P4-T01 exit criterion).
+/// </para>
+/// </remarks>
+public sealed class SheetLayoutTemplate
+{
+    /// <summary>
+    /// The version of this settings shape. It travels with a stored layout, so a template written
+    /// by an older build can be recognised instead of being read with today's meaning.
+    /// </summary>
+    public const string CurrentSchemaVersion = "1.0";
+
+    /// <summary>A1 landscape, the default paper (spec 12.3).</summary>
+    public const double A1WidthMm = 841;
+    public const double A1HeightMm = 594;
+
+    /// <summary>
+    /// The usual width of an A1 title block strip. Only a starting point: a layout that matters is
+    /// arranged against the strip the adapter measured on the project's own title block.
+    /// </summary>
+    public const double DefaultTitleBlockStripMm = 170;
+
+    private const double DefaultMarginMm = 10;
+    private const double DefaultGapMm = 8;
+    private const double DefaultPlanWidthFraction = 0.62;
+    private const double DefaultMinSlotWidthMm = 40;
+    private const double DefaultMinSlotHeightMm = 25;
+
+    public SheetLayoutTemplate(
+        double paperWidthMm,
+        double paperHeightMm,
+        double marginMm = DefaultMarginMm,
+        double gapMm = DefaultGapMm,
+        double planWidthFraction = DefaultPlanWidthFraction,
+        IEnumerable<SheetRegion>? reservedRegions = null,
+        double minSlotWidthMm = DefaultMinSlotWidthMm,
+        double minSlotHeightMm = DefaultMinSlotHeightMm)
+    {
+        if (paperWidthMm <= 0 || double.IsNaN(paperWidthMm) || double.IsInfinity(paperWidthMm))
+            throw new ArgumentOutOfRangeException(nameof(paperWidthMm), "A paper width must be a positive, finite number.");
+        if (paperHeightMm <= 0 || double.IsNaN(paperHeightMm) || double.IsInfinity(paperHeightMm))
+            throw new ArgumentOutOfRangeException(nameof(paperHeightMm), "A paper height must be a positive, finite number.");
+        if (marginMm < 0 || marginMm * 2 >= paperWidthMm || marginMm * 2 >= paperHeightMm)
+            throw new ArgumentOutOfRangeException(nameof(marginMm), "A margin has to leave some paper to lay out on.");
+        if (gapMm < 0 || gapMm >= paperWidthMm)
+            throw new ArgumentOutOfRangeException(nameof(gapMm), "A gap between viewports cannot be negative or wider than the paper.");
+        if (planWidthFraction <= 0 || planWidthFraction >= 1)
+            throw new ArgumentOutOfRangeException(nameof(planWidthFraction), "The plan column takes a fraction of the content width, between 0 and 1 exclusive.");
+        if (minSlotWidthMm <= 0) throw new ArgumentOutOfRangeException(nameof(minSlotWidthMm));
+        if (minSlotHeightMm <= 0) throw new ArgumentOutOfRangeException(nameof(minSlotHeightMm));
+
+        PaperWidthMm = paperWidthMm;
+        PaperHeightMm = paperHeightMm;
+        MarginMm = marginMm;
+        GapMm = gapMm;
+        PlanWidthFraction = planWidthFraction;
+        MinSlotWidthMm = minSlotWidthMm;
+        MinSlotHeightMm = minSlotHeightMm;
+        ReservedRegions = new ReadOnlyCollection<SheetRegion>((reservedRegions ?? Array.Empty<SheetRegion>())
+            .Where(region => !region.IsEmpty).ToList());
+    }
+
+    /// <summary>A1 landscape with the title block strip down the right-hand edge.</summary>
+    public static SheetLayoutTemplate Default => new SheetLayoutTemplate(
+        A1WidthMm,
+        A1HeightMm,
+        reservedRegions: new[] { RightEdgeStrip(A1WidthMm, A1HeightMm, DefaultTitleBlockStripMm) });
+
+    public string SchemaVersion => CurrentSchemaVersion;
+
+    public double PaperWidthMm { get; }
+    public double PaperHeightMm { get; }
+
+    /// <summary>How much of every edge the content keeps clear of.</summary>
+    public double MarginMm { get; }
+
+    /// <summary>The space the automatic layout leaves between two viewports.</summary>
+    public double GapMm { get; }
+
+    /// <summary>
+    /// How much of the content width the plan column takes when there is something beside it. The
+    /// plan is what the reviewer reads; the legends beside it are read once each.
+    /// </summary>
+    public double PlanWidthFraction { get; }
+
+    /// <summary>
+    /// The paper the content must stay off: the title block, and anything else the project keeps
+    /// for itself (spec 12.3 Title Block 與自訂圖紙參數).
+    /// </summary>
+    public IReadOnlyList<SheetRegion> ReservedRegions { get; }
+
+    /// <summary>Below this a viewport is too small to read, and the layout says so instead of shrinking it.</summary>
+    public double MinSlotWidthMm { get; }
+    public double MinSlotHeightMm { get; }
+
+    /// <summary>The whole sheet. A viewport outside this is off the paper (spec 12.4「超出邊界」).</summary>
+    public SheetRegion Paper => new SheetRegion(0, 0, PaperWidthMm, PaperHeightMm);
+
+    /// <summary>The paper inside the margins, before the reserved regions are taken off.</summary>
+    public SheetRegion UsableRegion => new SheetRegion(
+        MarginMm,
+        MarginMm,
+        Math.Max(0, PaperWidthMm - (MarginMm * 2)),
+        Math.Max(0, PaperHeightMm - (MarginMm * 2)));
+
+    /// <summary>
+    /// Where the automatic layout may put content: the usable paper with every reserved edge strip
+    /// taken off. A reserved region in the middle of the paper cannot be subtracted from a
+    /// rectangle, so it stays out of this and the collision check reports it instead
+    /// (<see cref="SheetLayoutIssueKind.TitleBlockReserved"/>).
+    /// </summary>
+    public SheetRegion ContentRegion
+    {
+        get
+        {
+            var region = UsableRegion;
+            foreach (var reserved in ReservedRegions) region = region.WithoutEdgeStrip(reserved);
+            return region;
+        }
+    }
+
+    /// <summary>
+    /// The request with the legibility floor applied: a slot asking for less than
+    /// <see cref="MinSlotWidthMm"/> × <see cref="MinSlotHeightMm"/> still needs that much, and a
+    /// slot asking for nothing at all needs it most of all.
+    /// </summary>
+    /// <remarks>
+    /// The floor is applied once, here, before anything is laid out. That keeps every minimum
+    /// positive, which is what stops a slot that declared no size of its own from being handed a
+    /// zero-height strip and placed on the sheet as an invisible viewport; and it means a
+    /// <see cref="SheetLayoutIssueKind.DoesNotFit"/> message quotes the size that actually failed.
+    /// </remarks>
+    public SheetSlotRequest Resolve(SheetSlotRequest request)
+    {
+        if (request is null) throw new ArgumentNullException(nameof(request));
+
+        var width = Math.Max(request.MinWidthMm, MinSlotWidthMm);
+        var height = Math.Max(request.MinHeightMm, MinSlotHeightMm);
+        return width.Equals(request.MinWidthMm) && height.Equals(request.MinHeightMm)
+            ? request
+            : new SheetSlotRequest(request.Key, request.Kind, request.Label, width, height, request.IsOptional);
+    }
+
+    /// <summary>A strip down the right-hand edge, the shape of an ordinary title block.</summary>
+    public static SheetRegion RightEdgeStrip(double paperWidthMm, double paperHeightMm, double stripWidthMm) =>
+        new SheetRegion(Math.Max(0, paperWidthMm - stripWidthMm), 0, Math.Min(stripWidthMm, paperWidthMm), paperHeightMm);
+
+    /// <summary>The same settings on a different sheet size, which is what reading a title block gives.</summary>
+    public SheetLayoutTemplate WithPaper(double paperWidthMm, double paperHeightMm) => new SheetLayoutTemplate(
+        paperWidthMm, paperHeightMm, MarginMm, GapMm, PlanWidthFraction, ReservedRegions, MinSlotWidthMm, MinSlotHeightMm);
+
+    /// <summary>The same settings keeping different paper clear — the strip the adapter measured.</summary>
+    public SheetLayoutTemplate WithReserved(IEnumerable<SheetRegion>? reservedRegions) => new SheetLayoutTemplate(
+        PaperWidthMm, PaperHeightMm, MarginMm, GapMm, PlanWidthFraction, reservedRegions, MinSlotWidthMm, MinSlotHeightMm);
+
+    public override string ToString() => string.Format(
+        CultureInfo.InvariantCulture,
+        "圖紙 {0:0.#} × {1:0.#} mm，留白 {2:0.#} mm，保留區 {3} 處",
+        PaperWidthMm,
+        PaperHeightMm,
+        MarginMm,
+        ReservedRegions.Count);
+}

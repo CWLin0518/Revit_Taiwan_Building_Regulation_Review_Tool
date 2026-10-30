@@ -259,6 +259,22 @@ public sealed class RuleExpressionTests
         Assert.True(RuleComparatorText.Holds(RuleComparator.GreaterOrEqual, ReviewValue.Quantity(59.99999999999, ReviewUnit.Minute), ReviewValue.Quantity(60, ReviewUnit.Minute)));
     }
 
+    /// <summary>
+    /// Spec 12.1: the 區劃檢討摘要 reads 「實際面積 ≦ 規定面積」. The ASCII <see cref="RuleComparatorText.Symbol"/>
+    /// is the expression language's own text and stays as it is; a drawing prints the sign.
+    /// </summary>
+    [Fact]
+    public void A_drawing_prints_the_sign_the_statute_writes()
+    {
+        Assert.Equal("≦", RuleComparatorText.Sign(RuleComparator.LessOrEqual));
+        Assert.Equal("≧", RuleComparatorText.Sign(RuleComparator.GreaterOrEqual));
+        Assert.Equal("＝", RuleComparatorText.Sign(RuleComparator.Equal));
+        Assert.Equal("<=", RuleComparatorText.Symbol(RuleComparator.LessOrEqual));
+
+        foreach (RuleComparator comparator in Enum.GetValues(typeof(RuleComparator)))
+            Assert.False(string.IsNullOrWhiteSpace(RuleComparatorText.Sign(comparator)));
+    }
+
     [Fact]
     public void Facts_only_accept_whitelisted_fields_in_their_declared_type_and_unit()
     {

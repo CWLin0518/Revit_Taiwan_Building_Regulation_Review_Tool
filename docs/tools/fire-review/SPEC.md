@@ -554,6 +554,13 @@ ReviewResult:
 | P4-T05 | 實作過期防護與批次更新 | Stale 阻擋、Package 選擇、預覽、進度、取消與結果摘要 | 過期結果不能成正式圖說；批次局部失敗可追蹤 | P4-T06 |
 | P4-T06 | Phase 4 全流程與最終驗收 | 完成圖說、文件、安裝／操作說明、完整回歸與效能測試 | 第 12.4、16、18 節全數通過，建立最終 handoff | PHASE_COMPLETE |
 
+**進度**
+
+| Task | 狀態 | 說明 |
+| --- | --- | --- |
+| P4-T01 | 完成（2026-10-31） | `Application/Documentation`：`SheetRegion`、`SheetLayoutTemplate`、`SheetSlotRequest`／`ViewportSlot`、`SheetLayoutIssue`、`SheetLayout`、`ReviewSummaryRow`、`ReviewLegendModel`、`DocumentationSettings`。設定 schema 與版面碰撞測試 81 項全數通過（`tests/.../Documentation/`）。類別與已定案的設計決定見 [ARCHITECTURE.md](ARCHITECTURE.md) §6；未決事項見 §6.3 |
+| P4-T02～T06 | 未開始 | — |
+
 ### 12.1 區劃檢討摘要
 
 每一區劃至少顯示：

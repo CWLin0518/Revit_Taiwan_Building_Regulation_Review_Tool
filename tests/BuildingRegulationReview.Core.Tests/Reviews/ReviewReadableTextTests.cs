@@ -202,4 +202,45 @@ public sealed class ReviewReadableTextTests
     [Fact]
     public void Humanize_leaves_a_name_nobody_knows_alone() =>
         Assert.Equal("讀不到 future.thing", ReviewFieldText.Humanize("讀不到 future.thing"));
+
+    /// <summary>
+    /// Spec 12.1 統一精度: a 圖說 prints every area to the same number of decimals, trailing zeros and
+    /// all, where the 檢討表 keeps the value as measured.
+    /// </summary>
+    [Fact]
+    public void A_drawing_prints_a_fixed_number_of_decimals()
+    {
+        Assert.Equal("150.00", ReviewValueText.Fixed(150, 2));
+        Assert.Equal("150.00", ReviewValueText.Fixed(149.99834, 2));
+        Assert.Equal("1,480", ReviewValueText.Fixed(1480.456, 0));
+        Assert.Equal("1,480.5", ReviewValueText.Fixed(1480.456, 1));
+    }
+
+    [Fact]
+    public void The_table_still_shows_the_value_as_measured()
+    {
+        // The two rules sit side by side on purpose: on screen a column can be widened, on paper it
+        // cannot.
+        Assert.Equal("149.9983", ReviewValueText.Number(149.99834));
+        Assert.Equal("150.00", ReviewValueText.Fixed(149.99834, 2));
+    }
+
+    [Fact]
+    public void A_fixed_quantity_keeps_its_unit()
+    {
+        Assert.Equal("1,500.00 ㎡", ReviewValueText.Format(ReviewValue.Quantity(1500, ReviewUnit.SquareMeter), 2));
+        Assert.Equal("60.0 分鐘", ReviewValueText.Format(ReviewValue.Quantity(60, ReviewUnit.Minute), 1));
+    }
+
+    [Fact]
+    public void Nothing_but_a_quantity_has_a_precision_to_unify()
+    {
+        Assert.Equal("是", ReviewValueText.Format(ReviewValue.OfBoolean(true), 2));
+        Assert.Equal("RC-200", ReviewValueText.Format(ReviewValue.OfText("RC-200"), 2));
+        Assert.Equal(ReviewValueText.None, ReviewValueText.Format(null, 2));
+    }
+
+    [Fact]
+    public void More_decimals_than_a_drawing_can_mean_are_refused() =>
+        Assert.Throws<ArgumentOutOfRangeException>(() => ReviewValueText.Fixed(150, ReviewValueText.MaxFixedDecimals + 1));
 }

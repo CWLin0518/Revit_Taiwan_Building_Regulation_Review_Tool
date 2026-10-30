@@ -183,6 +183,22 @@ public static class RuleComparatorText
         _ => throw new ArgumentOutOfRangeException(nameof(comparator))
     };
 
+    /// <summary>
+    /// The sign a drawing prints, as 建築技術規則 writes it: 全形 and typographic, where
+    /// <see cref="Symbol"/> is the expression language's own ASCII text. The 區劃檢討摘要 of spec 12.1
+    /// reads 「實際面積 ≦ 規定面積」, not 「&lt;=」.
+    /// </summary>
+    public static string Sign(RuleComparator comparator) => comparator switch
+    {
+        RuleComparator.Equal => "＝",
+        RuleComparator.NotEqual => "≠",
+        RuleComparator.Less => "＜",
+        RuleComparator.LessOrEqual => "≦",
+        RuleComparator.Greater => "＞",
+        RuleComparator.GreaterOrEqual => "≧",
+        _ => throw new ArgumentOutOfRangeException(nameof(comparator))
+    };
+
     internal static bool IsEquality(RuleComparator comparator) =>
         comparator == RuleComparator.Equal || comparator == RuleComparator.NotEqual;
 

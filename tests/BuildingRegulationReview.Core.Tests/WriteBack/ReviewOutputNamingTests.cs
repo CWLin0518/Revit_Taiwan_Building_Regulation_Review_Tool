@@ -74,6 +74,33 @@ public class ReviewOutputNamingTests
     }
 
     [Fact]
+    public void TheSheetAndItsLegendAreNamedAfterTheSamePackage()
+    {
+        // Spec 12.3: one ReviewPackage, one Sheet. The names put the sheet, its legend and the
+        // Area Plan they came from next to each other in the browser.
+        Assert.Equal("面積_1F_防火檢討圖說", ReviewOutputNaming.Sheet("面積", "1F"));
+        Assert.Equal("面積_1F_防火檢討圖例", ReviewOutputNaming.Legend("面積", "1F"));
+    }
+
+    [Fact]
+    public void ASheetNumberIsThePrefixAndTheStorey()
+    {
+        Assert.Equal("FR-3F", ReviewOutputNaming.SheetNumber("FR", "3F"));
+    }
+
+    [Fact]
+    public void ASheetNumberStillReplacesCharactersRevitRefuses()
+    {
+        Assert.Equal("FR-1F-東棟", ReviewOutputNaming.SheetNumber("FR", "1F|東棟"));
+    }
+
+    [Fact]
+    public void ASheetNumberWithNoStoreyNamesTheMissingPart()
+    {
+        Assert.Equal("FR-未命名", ReviewOutputNaming.SheetNumber("FR", null));
+    }
+
+    [Fact]
     public void KeepsTheNameWhenNothingElseHasIt()
     {
         Assert.Equal("面積_1F_防火區劃", ReviewOutputNaming.MakeUnique("面積_1F_防火區劃", _ => false));

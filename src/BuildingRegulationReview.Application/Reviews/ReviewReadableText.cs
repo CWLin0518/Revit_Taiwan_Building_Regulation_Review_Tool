@@ -157,6 +157,42 @@ public static class ReviewValueText
 
     public static string Number(double number) => number.ToString(NumberFormat, CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// The most decimals a drawing may be asked to print. Past this the 圖說 is quoting the
+    /// floating point noise <see cref="NumberFormat"/> exists to swallow.
+    /// </summary>
+    public const int MaxFixedDecimals = 4;
+
+    /// <summary>
+    /// A number with exactly <paramref name="decimals"/> decimals, trailing zeros kept. Spec 12.1
+    /// asks the 圖說 for 統一精度: every area on a sheet reads 150.00 ㎡ and 1,500.00 ㎡, because a
+    /// column where one row says 150 and the next says 149.9983 is a column nobody can scan.
+    /// </summary>
+    /// <remarks>
+    /// The 檢討表 keeps <see cref="Number"/>: on screen a reviewer wants the value as measured, and
+    /// can widen the column. A sheet cannot be widened after it is issued.
+    /// </remarks>
+    public static string Fixed(double number, int decimals)
+    {
+        if (decimals < 0 || decimals > MaxFixedDecimals)
+            throw new ArgumentOutOfRangeException(nameof(decimals), $"A drawing prints 0 to {MaxFixedDecimals} decimals.");
+
+        var format = decimals == 0 ? "#,##0" : "#,##0." + new string('0', decimals);
+        return number.ToString(format, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// <see cref="Format(ReviewValue?)"/> with the fixed precision of a drawing. Only a quantity is
+    /// affected: a 是／否 or a type name has no precision to unify.
+    /// </summary>
+    public static string Format(ReviewValue? value, int decimals)
+    {
+        if (value is null) return None;
+        return value.Kind == ReviewValueKind.Quantity
+            ? Fixed(value.Number, decimals) + UnitSuffix(value.Unit)
+            : Format(value);
+    }
+
     public static string Unit(ReviewUnit unit) => unit switch
     {
         ReviewUnit.SquareMeter => "㎡",

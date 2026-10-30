@@ -1,0 +1,192 @@
+using System;
+using System.Linq;
+using BuildingRegulationReview.Application.Documentation;
+using BuildingRegulationReview.Domain.Regions;
+using BuildingRegulationReview.Domain.Reviews;
+using BuildingRegulationReview.Domain.Rules.Expressions;
+using Xunit;
+
+namespace BuildingRegulationReview.Core.Tests.Documentation;
+
+/// <summary>
+/// Spec 12.2: the legend says four things — the 區劃 area summary, the Type-to-防火時效 table, what the
+/// colours mean, and which rule version at what time produced all of it.
+/// </summary>
+public class ReviewLegendModelTests
+{
+    private static ReviewLegendModel Legend(params LegendBlock[] blocks) => new ReviewLegendModel(blocks);
+
+    [Fact]
+    public void AllFourBlocksArePresentInTheOrderTheClauseListsThem()
+    {
+        var legend = Legend(new LegendBlock(LegendBlockKind.RunStamp, new[] { new LegendRow("規則集版本", "1.3.0") }));
+
+        Assert.Equal(
+            new[]
+            {
+                LegendBlockKind.ZoneAreaSummary,
+                LegendBlockKind.FireResistanceByType,
+                LegendBlockKind.ColorKey,
+                LegendBlockKind.RunStamp
+            },
+            legend.Blocks.Select(block => block.Kind));
+    }
+
+    [Fact]
+    public void ABlockWithNothingInItSaysSoRatherThanBeingLeftBlank()
+    {
+        var legend = Legend();
+
+        var block = legend.Block(LegendBlockKind.FireResistanceByType);
+
+        // A sheet that simply does not mention 構件防火時效 reads as a sheet where it was fine — the
+        // one thing spec 18 item 5 says a drawing must never do.
+        Assert.True(block.IsEmpty);
+        Assert.Equal(new[] { "本工作包沒有構件防火時效檢討結果。" }, block.Lines);
+        Assert.True(legend.IsEmpty);
+    }
+
+    [Fact]
+    public void TheAreaSummaryBlockPrintsTheClause121Line()
+    {
+        var row = LegendRow.FromSummary(new ReviewSummaryRow(
+            "甲區",
+            ReviewStatus.Pass,
+            "第79條第1項",
+            ReviewValue.Quantity(1480, ReviewUnit.SquareMeter),
+            ReviewValue.Quantity(1500, ReviewUnit.SquareMeter),
+            RuleComparator.LessOrEqual));
+
+        Assert.Equal("甲區", row.Label);
+        Assert.Equal("甲區：1,480.00 ㎡ ≦ 1,500.00 ㎡ — 符合（第79條第1項）", row.Text);
+        Assert.Equal(ReviewStatus.Pass, row.Status);
+    }
+
+    [Fact]
+    public void AFailingSummaryKeepsItsReasonInTheLegend()
+    {
+        var row = LegendRow.FromSummary(new ReviewSummaryRow(
+            "乙區",
+            ReviewStatus.Fail,
+            "第83條",
+            ReviewValue.Quantity(600, ReviewUnit.SquareMeter),
+            ReviewValue.Quantity(500, ReviewUnit.SquareMeter),
+            RuleComparator.LessOrEqual,
+            "十一層以上部分區劃面積超出 100.00 ㎡"));
+
+        Assert.Contains("未符合：十一層以上部分區劃面積超出 100.00 ㎡", row.Text);
+    }
+
+    [Fact]
+    public void AColourRowCarriesItsSwatchSoTheLineTiesToTheDrawing()
+    {
+        var legend = Legend(new LegendBlock(LegendBlockKind.ColorKey, new[]
+        {
+            new LegendRow("未符合區劃", "紅色填滿", ZoneColor.FromHex("#FF0000"), ReviewStatus.Fail),
+            new LegendRow("甲區", color: ZoneColorPalette.At(0))
+        }));
+
+        var block = legend.Block(LegendBlockKind.ColorKey);
+
+        Assert.True(block.HasSwatches);
+        Assert.Equal(ZoneColor.FromHex("#FF0000"), block.Rows[0].Color);
+        Assert.Equal("甲區", block.Rows[1].Text);
+    }
+
+    [Fact]
+    public void OneBlockOfEachKindOnly()
+    {
+        Assert.Throws<ArgumentException>(() => Legend(
+            new LegendBlock(LegendBlockKind.ColorKey),
+            new LegendBlock(LegendBlockKind.ColorKey)));
+    }
+
+    [Fact]
+    public void ALegendRowAlwaysHasALabel()
+    {
+        Assert.Throws<ArgumentException>(() => new LegendRow(" "));
+        Assert.Throws<ArgumentException>(() => new LegendRow("甲區", resultId: Guid.Empty));
+    }
+
+    [Fact]
+    public void TheSlotTheLegendAsksForGrowsWithItsContent()
+    {
+        var small = Legend(new LegendBlock(LegendBlockKind.ZoneAreaSummary, new[] { new LegendRow("甲區", "符合") }));
+        var big = Legend(new LegendBlock(
+            LegendBlockKind.ZoneAreaSummary,
+            Enumerable.Range(1, 20).Select(i => new LegendRow("區劃 " + i, "1,480.00 ㎡ ≦ 1,500.00 ㎡ — 符合（第79條第1項）"))));
+
+        var smallSlot = small.SlotRequest("legend", 2.5);
+        var bigSlot = big.SlotRequest("legend", 2.5);
+
+        Assert.True(bigSlot.MinHeightMm > smallSlot.MinHeightMm);
+        Assert.True(bigSlot.MinWidthMm > smallSlot.MinWidthMm);
+        Assert.Equal(SheetSlotKind.Legend, bigSlot.Kind);
+        Assert.Equal("legend", bigSlot.Key);
+    }
+
+    [Fact]
+    public void TallerTextNeedsMorePaper()
+    {
+        var legend = Legend(new LegendBlock(LegendBlockKind.ZoneAreaSummary, new[] { new LegendRow("甲區", "符合") }));
+
+        var small = legend.SlotRequest("legend", 2.0);
+        var large = legend.SlotRequest("legend", 5.0);
+
+        Assert.True(large.MinHeightMm > small.MinHeightMm);
+        Assert.True(large.MinWidthMm > small.MinWidthMm);
+    }
+
+    [Fact]
+    public void AnEmptyLegendStillAsksForEnoughPaperToPrintItsFourNotices()
+    {
+        var slot = Legend().SlotRequest("legend", 2.5);
+
+        // One title and one notice per block: eight lines, not nothing.
+        Assert.True(slot.MinHeightMm > 8 * 2.5);
+        Assert.True(slot.MinWidthMm > 0);
+    }
+
+    [Fact]
+    public void AColourColumnIsAskedForOnlyWhenThereAreSwatches()
+    {
+        var withSwatch = Legend(new LegendBlock(
+            LegendBlockKind.ColorKey,
+            new[] { new LegendRow("未符合區劃", "紅色填滿", ZoneColor.FromHex("#FF0000")) }));
+        var withoutSwatch = Legend(new LegendBlock(
+            LegendBlockKind.ColorKey,
+            new[] { new LegendRow("未符合區劃", "紅色填滿") }));
+
+        Assert.True(
+            withSwatch.SlotRequest("legend", 2.5).MinWidthMm > withoutSwatch.SlotRequest("legend", 2.5).MinWidthMm);
+    }
+
+    [Fact]
+    public void ATextHeightThatIsNotAHeightIsRefused()
+    {
+        var legend = Legend();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => legend.SlotRequest("legend", 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => legend.SlotRequest("legend", -2.5));
+    }
+
+    [Fact]
+    public void TheLegendCanBeArrangedOnASheetWithThePlan()
+    {
+        var legend = Legend(new LegendBlock(
+            LegendBlockKind.ZoneAreaSummary,
+            Enumerable.Range(1, 6).Select(i => new LegendRow("區劃 " + i, "1,480.00 ㎡ ≦ 1,500.00 ㎡ — 符合（第79條）"))));
+        var settings = DocumentationSettings.Default;
+
+        var layout = SheetLayout.Arrange(settings.Layout, new[]
+        {
+            new SheetSlotRequest("plan", SheetSlotKind.ReviewPlan),
+            legend.SlotRequest("legend", settings.TextHeightMm)
+        });
+
+        // The whole point of estimating the size here: a legend of this shape fits an A1 sheet, and
+        // the layout can say so before a single view has been created (spec 12.3).
+        Assert.True(layout.CanBePlaced, layout.Summary);
+        Assert.Empty(layout.Issues);
+    }
+}

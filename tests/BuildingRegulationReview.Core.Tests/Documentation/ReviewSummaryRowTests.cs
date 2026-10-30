@@ -1,0 +1,173 @@
+using System;
+using BuildingRegulationReview.Application.Documentation;
+using BuildingRegulationReview.Domain.Reviews;
+using BuildingRegulationReview.Domain.Rules.Expressions;
+using Xunit;
+
+namespace BuildingRegulationReview.Core.Tests.Documentation;
+
+/// <summary>
+/// Spec 12.1: every 區劃 prints <c>{區劃名稱}：{實際面積} ≦ {規定面積} — {結果}（{條文}）</c>, and anything
+/// short of a pass says why instead of printing a bare <c>...ok</c>.
+/// </summary>
+public class ReviewSummaryRowTests
+{
+    private static ReviewValue Area(double squareMeters) => ReviewValue.Quantity(squareMeters, ReviewUnit.SquareMeter);
+
+    [Fact]
+    public void APassReadsTheWayTheClauseAsks()
+    {
+        var row = new ReviewSummaryRow(
+            "甲區",
+            ReviewStatus.Pass,
+            "建築技術規則建築設計施工編第79條第1項",
+            Area(1480),
+            Area(1500),
+            RuleComparator.LessOrEqual);
+
+        Assert.Equal(
+            "甲區：1,480.00 ㎡ ≦ 1,500.00 ㎡ — 符合（建築技術規則建築設計施工編第79條第1項）",
+            row.Text);
+    }
+
+    [Fact]
+    public void AFailCarriesItsReasonOntoThePaper()
+    {
+        var row = new ReviewSummaryRow(
+            "乙區",
+            ReviewStatus.Fail,
+            "第79條第1項",
+            Area(1680.5),
+            Area(1500),
+            RuleComparator.LessOrEqual,
+            reason: "超出規定面積 180.50 ㎡，需增設防火區劃");
+
+        Assert.Equal(
+            "乙區：1,680.50 ㎡ ≦ 1,500.00 ㎡ — 未符合：超出規定面積 180.50 ㎡，需增設防火區劃（第79條第1項）",
+            row.Text);
+    }
+
+    [Fact]
+    public void EveryAreaOnTheSheetIsPrintedToTheSamePrecision()
+    {
+        // Spec 12.1 統一精度: a column where one row says 150 and the next says 149.9983 is a column
+        // nobody can scan.
+        var exact = new ReviewSummaryRow("甲區", ReviewStatus.Pass, "第79條", Area(150), Area(1500), RuleComparator.LessOrEqual);
+        var noisy = new ReviewSummaryRow("乙區", ReviewStatus.Pass, "第79條", Area(149.99834), Area(1500), RuleComparator.LessOrEqual);
+
+        Assert.Contains("150.00 ㎡", exact.ComparisonText);
+        Assert.Contains("150.00 ㎡", noisy.ComparisonText);
+    }
+
+    [Fact]
+    public void ThePrecisionCanBeSetAndIsHonoured()
+    {
+        var row = new ReviewSummaryRow(
+            "甲區", ReviewStatus.Pass, "第79條", Area(1480.456), Area(1500), RuleComparator.LessOrEqual, decimals: 0);
+
+        Assert.Equal("1,480 ㎡ ≦ 1,500 ㎡", row.ComparisonText);
+    }
+
+    [Fact]
+    public void AnUntraceableReasonIsRefused()
+    {
+        // The whole of spec 12.1's complaint: a reader years later has only what is printed.
+        foreach (var reason in new[] { "ok", "...ok", "OK.", "（ok）", "符合", "通過" })
+            Assert.Throws<ArgumentException>(() => new ReviewSummaryRow(
+                "甲區", ReviewStatus.Fail, "第79條", Area(1680), Area(1500), RuleComparator.LessOrEqual, reason));
+    }
+
+    [Fact]
+    public void AFailWithNoReasonAtAllIsRefused()
+    {
+        Assert.Throws<ArgumentException>(() => new ReviewSummaryRow(
+            "甲區", ReviewStatus.Fail, "第79條", Area(1680), Area(1500), RuleComparator.LessOrEqual));
+        Assert.Throws<ArgumentException>(() => new ReviewSummaryRow(
+            "甲區", ReviewStatus.InsufficientData, "第79條", reason: "   "));
+        Assert.Throws<ArgumentException>(() => new ReviewSummaryRow(
+            "甲區", ReviewStatus.ManualReview, "第79條"));
+    }
+
+    [Fact]
+    public void AReasonThatSaysSomethingIsKeptEvenWhenItMentionsCompliance()
+    {
+        var row = new ReviewSummaryRow(
+            "甲區",
+            ReviewStatus.ManualReview,
+            "第79條之1第2項",
+            reason: "須確認防火設備是否具一小時以上阻熱性，確認符合後以人工覆寫放行");
+
+        Assert.Contains("阻熱性", row.Text);
+    }
+
+    [Fact]
+    public void AnUnmeasuredRowPrintsNoComparison()
+    {
+        var row = new ReviewSummaryRow(
+            "丙區", ReviewStatus.InsufficientData, "第79條第1項", reason: "區劃未填用途類組，無法決定規定面積");
+
+        Assert.Equal("—", row.ComparisonText);
+        Assert.Equal("丙區：— — 資料不足：區劃未填用途類組，無法決定規定面積（第79條第1項）", row.Text);
+    }
+
+    [Fact]
+    public void APassOrAFailCannotBePrintedWithoutBothValues()
+    {
+        // The same rule ReviewResult enforces: a verdict that was not measured has no business
+        // looking like one (spec 18 item 5).
+        Assert.Throws<ArgumentException>(() => new ReviewSummaryRow("甲區", ReviewStatus.Pass, "第79條", Area(1480)));
+        Assert.Throws<ArgumentException>(() => new ReviewSummaryRow(
+            "甲區", ReviewStatus.Fail, "第79條", requiredValue: Area(1500), reason: "量不到實際面積"));
+    }
+
+    [Fact]
+    public void WithoutAComparatorTheRowStillNamesWhichValueIsWhich()
+    {
+        var row = new ReviewSummaryRow("甲區", ReviewStatus.Pass, "第79條", Area(1480), Area(1500));
+
+        Assert.Equal("1,480.00 ㎡／規定1,500.00 ㎡", row.ComparisonText);
+    }
+
+    [Fact]
+    public void AGreaterOrEqualRequirementPrintsTheOtherSign()
+    {
+        var row = new ReviewSummaryRow(
+            "RC牆 W1",
+            ReviewStatus.Pass,
+            "第79條第1項",
+            ReviewValue.Quantity(120, ReviewUnit.Minute),
+            ReviewValue.Quantity(60, ReviewUnit.Minute),
+            RuleComparator.GreaterOrEqual);
+
+        Assert.Equal("RC牆 W1：120.00 分鐘 ≧ 60.00 分鐘 — 符合（第79條第1項）", row.Text);
+    }
+
+    [Fact]
+    public void ARowAlwaysNamesWhatItIsAboutAndWhichClauseJudgedIt()
+    {
+        Assert.Throws<ArgumentException>(() => new ReviewSummaryRow(" ", ReviewStatus.NotRun, "第79條"));
+        Assert.Throws<ArgumentException>(() => new ReviewSummaryRow("甲區", ReviewStatus.NotRun, " "));
+    }
+
+    [Fact]
+    public void TheResultIdTravelsWithTheRowSoTheSheetStaysTraceable()
+    {
+        var resultId = Guid.NewGuid();
+
+        var row = new ReviewSummaryRow(
+            "甲區", ReviewStatus.Pass, "第79條", Area(1480), Area(1500), RuleComparator.LessOrEqual, resultId: resultId);
+
+        Assert.Equal(resultId, row.ResultId);
+        Assert.Throws<ArgumentException>(() => new ReviewSummaryRow(
+            "甲區", ReviewStatus.NotRun, "第79條", resultId: Guid.Empty));
+    }
+
+    [Fact]
+    public void MoreDecimalsThanADrawingCanMeanAreRefused()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ReviewSummaryRow(
+            "甲區", ReviewStatus.NotRun, "第79條", decimals: 5));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new ReviewSummaryRow(
+            "甲區", ReviewStatus.NotRun, "第79條", decimals: -1));
+    }
+}

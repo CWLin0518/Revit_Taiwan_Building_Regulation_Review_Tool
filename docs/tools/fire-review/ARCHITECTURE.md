@@ -26,6 +26,7 @@
 | | `Application/Checks` | 面積、防火時效、防火門窗、帷幕牆交接、垂直區劃、第 79 條之 1 |
 | | `Application/Parameters`、`ProjectSetup` | 參數目錄、用途類組、區劃用途、樓層編號、共用參數 |
 | | `Application/Reviews`、`ReviewPackages` | Runner、檢討表、篩選、明細、標示、覆寫、失效 |
+| | `Application/Documentation` | 圖說資料模型與版面：摘要列、圖例、圖紙版面與碰撞檢查、樣板設定（§6） |
 | | `Application/Rules` | 規則集文件、Schema 驗證、編譯 |
 | Revit Adapter | `Revit/{Candidates,Geometry,Parameters,ProjectSetup,ReviewPackages,Reviews,WriteBack,Versioning}` | 讀取模型、寫回 Area、標示檢討視圖、Extensible Storage |
 | 外掛 | `src/BuildingRegulationReview/{FireReview,RegionEditor}`、`FireReview*Command.cs`、`RegionEditorCommand.cs` | WPF 視窗、Command、ExternalEvent |
@@ -48,3 +49,48 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 ## 5. 驗證
 
 單元測試在 `tests/BuildingRegulationReview.Core.Tests`；Revit 實機驗證見 [`docs/verification/`](../../verification/checklist.md)。
+
+## 6. 圖說（Phase 4）
+
+規格見 [SPEC.md](SPEC.md) §12。資料模型全部放在 `Application/Documentation`，不參考 Revit API 與 WPF：
+版面要在建立任何視圖之前就能預覽與做碰撞檢查（SPEC §12.3），所以排版與碰撞必須在沒有開 Revit
+的情況下也能算、也能測。
+
+### 6.1 類別
+
+| 類別 | 檔案 | 責任 |
+| --- | --- | --- |
+| `SheetRegion` | `SheetRegion.cs` | 圖紙上的矩形（公釐，原點在圖紙左下、Y 向上）；重疊、包含、交集、扣除邊緣帶 |
+| `SheetLayoutTemplate` | `SheetLayoutTemplate.cs` | 樣板設定：紙張、留白、間距、平面圖欄寬比例、圖框保留區、最小可讀尺寸；`ContentRegion`、`Resolve` |
+| `SheetSlotRequest`、`ViewportSlot` | `ViewportSlot.cs` | 一個視埠要什麼（key、種類、最小尺寸、是否選填）與拿到哪塊紙（自動／人工位置） |
+| `SheetLayoutIssue` | `SheetLayoutIssue.cs` | SPEC §12.4 的可操作錯誤：重疊、超出邊界、壓到圖框、放不下、沒有可排版空間、不可放置、已在其他圖紙 |
+| `SheetLayout` | `SheetLayout.cs` | `Arrange`（排版）、`WithSlotMovedTo`（預覽拖曳）、`WithReportedIssues`（Revit 才知道的問題）、`CanBePlaced` |
+| `ReviewSummaryRow` | `ReviewSummaryRow.cs` | SPEC §12.1 的摘要列；非符合狀態一定要有理由，且拒收只寫「ok／符合」的不可追溯文字 |
+| `ReviewLegendModel`、`LegendBlock`、`LegendRow` | `ReviewLegendModel.cs` | SPEC §12.2 的四區圖例；`SlotRequest` 估算所需紙張大小餵給排版 |
+| `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴 |
+
+名稱沿用 `Application/WriteBack/ReviewOutputNaming`（新增 `Sheet`、`Legend`、`SheetNumber`）。
+
+### 6.2 已定案的設計決定
+
+- **單位是公釐**。排版是紙張上的事，使用者輸入與閱讀的都是公釐；Revit 的圖紙座標是 feet，
+  在 Adapter 邊界換一次（AGENT.md §3）。
+- **自動排版不會產生重疊或超出邊界**。欄位放不下時是把視埠縮小並回報「放不下」，不是讓它溢出。
+  因此一旦出現重疊或超出邊界，必定來自人工移動過的位置——那正是要告訴使用者的時候。
+- **圖框保留區是提醒而非阻擋**。Revit 允許視埠壓在圖框上，而且很多圖框本來就留了空白給圖說；
+  不允許的是悄悄放上去。重疊、超出邊界、放不下才是阻擋。
+- **過期結果能不能出圖不做成設定**。SPEC §12.4 寫的是「不得」，做成選項就等於可以關掉。
+- **最小可讀尺寸由樣板統一補足**（`SheetLayoutTemplate.Resolve`）：沒宣告尺寸的視埠不會被分到
+  高度為零的一條，也不會變成看不見的視埠。
+
+### 6.3 待定
+
+- 摘要列的比較符號（`≦`／`≧`）來源：`RuleOutcome.Comparator` 目前沒有寫進 `ReviewResult`，
+  P4-T02 要決定是存進 `ReviewEvidence`、還是由檢討項目（面積為以下、時效為以上）推定。
+- Legend／Sheet 的受管理標記：`ManagedElementKey` 要求 Zone ID，圖紙與圖例是整個套件一份，
+  P4-T04 要決定是放寬該鍵還是另立一組鍵。
+- `ReviewPackage` 目前只有 `LegendViewUniqueIds`、`SheetUniqueId` 欄位，還沒有對應的
+  `WithLegendViews`／`WithSheet`，P4-T04 補。
+- 圖說的 MCP 工具（原則 1）在 P4-T05 一併設計：`fire_review_document_*`。
+- 排版預覽視窗要把 `Article164LayoutPreviewWindow` 抽成共用（DESIGN.md §4.1 已標註），P4-T04 處理。
+

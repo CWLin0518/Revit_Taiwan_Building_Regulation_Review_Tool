@@ -1,0 +1,361 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using BuildingRegulationReview.Application.Documentation;
+using Xunit;
+
+namespace BuildingRegulationReview.Core.Tests.Documentation;
+
+/// <summary>
+/// Spec 12.3「建立前顯示視埠位置預覽與碰撞檢查」and spec 12.4「視圖不可放置、已在其他圖紙、超出邊界或
+/// 互相重疊時顯示可操作的錯誤」. This is the P4-T01 exit criterion: the layout and its collision rule
+/// hold up with no Revit open.
+/// </summary>
+public class SheetLayoutTests
+{
+    private static SheetSlotRequest Plan(double minWidth = 0, double minHeight = 0) =>
+        new SheetSlotRequest("plan", SheetSlotKind.ReviewPlan, "檢討平面圖", minWidth, minHeight);
+
+    private static SheetSlotRequest Legend(string key, double minWidth = 0, double minHeight = 0, bool optional = false) =>
+        new SheetSlotRequest(key, SheetSlotKind.Legend, key, minWidth, minHeight, optional);
+
+    [Fact]
+    public void ThePlanTakesItsColumnAndTheLegendsStackBesideIt()
+    {
+        var layout = SheetLayout.Arrange(
+            SheetLayoutTemplate.Default,
+            new[] { Plan(), Legend("legend.summary"), Legend("legend.types") });
+
+        var plan = layout.Slot("plan")!;
+        var summary = layout.Slot("legend.summary")!;
+        var types = layout.Slot("legend.types")!;
+
+        Assert.True(plan.Region.RightMm < summary.Region.LeftMm, "平面圖應該在圖例左邊");
+        Assert.Equal(summary.Region.LeftMm, types.Region.LeftMm, 6);
+        Assert.True(summary.Region.BottomMm > types.Region.TopMm, "圖例應該由上往下依序排列");
+        Assert.True(layout.CanBePlaced);
+        Assert.Empty(layout.Issues);
+    }
+
+    [Fact]
+    public void TheOrderOnTheSheetIsTheOrderItWasAskedFor()
+    {
+        var layout = SheetLayout.Arrange(
+            SheetLayoutTemplate.Default,
+            new[] { Legend("legend.summary"), Plan(), Legend("legend.types") });
+
+        Assert.Equal(new[] { "legend.summary", "plan", "legend.types" }, layout.Slots.Select(slot => slot.Key));
+    }
+
+    [Fact]
+    public void AnAutomaticLayoutNeverOverlapsAndNeverLeavesThePaper()
+    {
+        var template = SheetLayoutTemplate.Default;
+        var requests = new List<SheetSlotRequest> { Plan() };
+        for (var i = 0; i < 8; i++) requests.Add(Legend("legend." + i, 40, 30 + (i * 10)));
+
+        var layout = SheetLayout.Arrange(template, requests);
+
+        // The arranger shrinks a crowded column rather than letting it spill, which is what makes
+        // an overlap or an off-paper viewport proof that somebody moved something.
+        Assert.Empty(layout.IssuesOf(SheetLayoutIssueKind.Overlap));
+        Assert.Empty(layout.IssuesOf(SheetLayoutIssueKind.OutsidePaper));
+        Assert.All(layout.Slots, slot => Assert.True(template.Paper.Contains(slot.Region), slot.ToString()));
+    }
+
+    [Fact]
+    public void TheAutomaticLayoutKeepsOffTheTitleBlock()
+    {
+        var template = SheetLayoutTemplate.Default;
+
+        var layout = SheetLayout.Arrange(template, new[] { Plan(), Legend("legend.summary") });
+
+        Assert.Empty(layout.IssuesOf(SheetLayoutIssueKind.TitleBlockReserved));
+        Assert.All(
+            layout.Slots,
+            slot => Assert.All(template.ReservedRegions, reserved => Assert.False(slot.Region.Overlaps(reserved))));
+    }
+
+    [Fact]
+    public void WithNothingBesideItThePlanTakesTheWholeContentRegion()
+    {
+        var template = SheetLayoutTemplate.Default;
+
+        var layout = SheetLayout.Arrange(template, new[] { Plan() });
+
+        Assert.Equal(template.ContentRegion, layout.Slot("plan")!.Region);
+    }
+
+    [Fact]
+    public void AColumnSharesItsHeightInProportionToWhatTheContentAskedFor()
+    {
+        var template = new SheetLayoutTemplate(400, 300, marginMm: 0, gapMm: 0, planWidthFraction: 0.5);
+
+        var layout = SheetLayout.Arrange(template, new[]
+        {
+            Plan(),
+            Legend("legend.tall", 40, 200),
+            Legend("legend.short", 40, 100)
+        });
+
+        var tall = layout.Slot("legend.tall")!.Region;
+        var short_ = layout.Slot("legend.short")!.Region;
+
+        Assert.Equal(200, tall.HeightMm, 6);
+        Assert.Equal(100, short_.HeightMm, 6);
+        Assert.Equal(300, tall.HeightMm + short_.HeightMm, 6);
+        Assert.Equal(0, short_.BottomMm, 6);
+    }
+
+    [Fact]
+    public void SlackInAColumnIsSharedOutRatherThanLeftBlank()
+    {
+        var template = new SheetLayoutTemplate(400, 300, marginMm: 0, gapMm: 0, planWidthFraction: 0.5);
+
+        var layout = SheetLayout.Arrange(template, new[] { Plan(), Legend("a", 40, 50), Legend("b", 40, 50) });
+
+        Assert.Equal(150, layout.Slot("a")!.Region.HeightMm, 6);
+        Assert.Equal(150, layout.Slot("b")!.Region.HeightMm, 6);
+    }
+
+    [Fact]
+    public void ContentTooBigForItsColumnIsReportedWithSomethingToDoAboutIt()
+    {
+        var template = SheetLayoutTemplate.Default;
+
+        var layout = SheetLayout.Arrange(template, new[]
+        {
+            Plan(),
+            Legend("legend.summary", minWidth: 600),
+            Legend("legend.single", minWidth: 40, minHeight: 30, optional: true)
+        });
+
+        var issue = Assert.Single(layout.IssuesOf(SheetLayoutIssueKind.DoesNotFit));
+        Assert.Equal(new[] { "legend.summary" }, issue.SlotKeys);
+        Assert.Equal(SheetLayoutIssueSeverity.Blocking, issue.Severity);
+        Assert.False(layout.CanBePlaced);
+        Assert.Contains("600", issue.Message);
+        // Spec 12.3 makes the 單線圖 選填, so the cheapest remedy is to drop it — and the message says so.
+        Assert.Contains("legend.single", issue.Remedy);
+    }
+
+    [Fact]
+    public void WithNothingOptionalLeftTheRemedyIsMorePaper()
+    {
+        var layout = SheetLayout.Arrange(
+            SheetLayoutTemplate.Default,
+            new[] { Plan(), Legend("legend.summary", minWidth: 600) });
+
+        var issue = Assert.Single(layout.IssuesOf(SheetLayoutIssueKind.DoesNotFit));
+        Assert.Contains("更大的圖紙", issue.Remedy);
+    }
+
+    [Fact]
+    public void ASlotTooSmallToReadIsReportedEvenWhenItAskedForNothing()
+    {
+        // A request with no minimum of its own still needs the template's legibility floor, or it
+        // would be placed as a viewport nobody can see.
+        var template = new SheetLayoutTemplate(200, 120, marginMm: 5, gapMm: 2, planWidthFraction: 0.5);
+
+        var layout = SheetLayout.Arrange(template, new[]
+        {
+            Plan(), Legend("a"), Legend("b"), Legend("c"), Legend("d"), Legend("e")
+        });
+
+        Assert.NotEmpty(layout.IssuesOf(SheetLayoutIssueKind.DoesNotFit));
+        Assert.All(layout.Slots, slot => Assert.True(slot.Region.HeightMm > 0, slot.ToString()));
+        Assert.Empty(layout.IssuesOf(SheetLayoutIssueKind.OutsidePaper));
+    }
+
+    [Fact]
+    public void APositionTheUserMovedIsKept()
+    {
+        var template = SheetLayoutTemplate.Default;
+        var moved = new SheetRegion(20, 20, 200, 150);
+
+        var layout = SheetLayout.Arrange(
+            template,
+            new[] { Plan(), Legend("legend.summary") },
+            new Dictionary<string, SheetRegion> { ["legend.summary"] = moved });
+
+        Assert.Equal(moved, layout.Slot("legend.summary")!.Region);
+        Assert.Equal(SheetSlotPlacement.Manual, layout.Slot("legend.summary")!.Placement);
+        Assert.Equal(SheetSlotPlacement.Automatic, layout.Slot("plan")!.Placement);
+        Assert.True(layout.HasManualPositions);
+    }
+
+    [Fact]
+    public void RelayoutThrowsAwayThePositionsTheUserMoved()
+    {
+        var template = SheetLayoutTemplate.Default;
+        var manual = new Dictionary<string, SheetRegion> { ["legend.summary"] = new SheetRegion(20, 20, 200, 150) };
+
+        var layout = SheetLayout.Arrange(
+            template,
+            new[] { Plan(), Legend("legend.summary") },
+            manual,
+            SheetLayoutMode.Relayout);
+
+        Assert.False(layout.HasManualPositions);
+        Assert.Empty(layout.Issues);
+    }
+
+    [Fact]
+    public void AManualPositionOnTopOfThePlanIsAnOperableError()
+    {
+        var template = SheetLayoutTemplate.Default;
+        var overTheplan = new SheetRegion(50, 50, 300, 300);
+
+        var layout = SheetLayout.Arrange(
+            template,
+            new[] { Plan(), Legend("legend.summary") },
+            new Dictionary<string, SheetRegion> { ["legend.summary"] = overTheplan });
+
+        var issue = Assert.Single(layout.IssuesOf(SheetLayoutIssueKind.Overlap));
+        Assert.Equal(new[] { "plan", "legend.summary" }, issue.SlotKeys.OrderBy(key => key == "plan" ? 0 : 1));
+        Assert.True(issue.IsBlocking);
+        Assert.False(layout.CanBePlaced);
+        Assert.Contains("重新排版", issue.Remedy);
+    }
+
+    [Fact]
+    public void AManualPositionOffThePaperIsReported()
+    {
+        var template = SheetLayoutTemplate.Default;
+
+        var layout = SheetLayout.Arrange(
+            template,
+            new[] { Plan(), Legend("legend.summary") },
+            new Dictionary<string, SheetRegion> { ["legend.summary"] = new SheetRegion(800, 500, 200, 150) });
+
+        var issue = Assert.Single(layout.IssuesOf(SheetLayoutIssueKind.OutsidePaper));
+        Assert.Equal(new[] { "legend.summary" }, issue.SlotKeys);
+        Assert.True(issue.IsBlocking);
+    }
+
+    [Fact]
+    public void AManualPositionOverTheTitleBlockIsAWarningNotABlock()
+    {
+        var template = SheetLayoutTemplate.Default;
+
+        var layout = SheetLayout.Arrange(
+            template,
+            new[] { Plan(), Legend("legend.summary") },
+            new Dictionary<string, SheetRegion> { ["legend.summary"] = new SheetRegion(700, 100, 100, 80) });
+
+        var issue = Assert.Single(layout.IssuesOf(SheetLayoutIssueKind.TitleBlockReserved));
+        Assert.Equal(SheetLayoutIssueSeverity.Warning, issue.Severity);
+        // Revit places a viewport over a title block without complaining, and a blank panel kept
+        // for exactly this is common; what is not allowed is doing it silently.
+        Assert.True(layout.CanBePlaced);
+    }
+
+    [Fact]
+    public void AManualPositionForAViewportNoLongerOnTheSheetIsIgnored()
+    {
+        var layout = SheetLayout.Arrange(
+            SheetLayoutTemplate.Default,
+            new[] { Plan() },
+            new Dictionary<string, SheetRegion> { ["legend.gone"] = new SheetRegion(20, 20, 100, 100) });
+
+        Assert.Single(layout.Slots);
+        Assert.Null(layout.Slot("legend.gone"));
+        Assert.Empty(layout.Issues);
+    }
+
+    [Fact]
+    public void APaperWithNoRoomLeftSaysSoOnceRatherThanOncePerViewport()
+    {
+        var template = new SheetLayoutTemplate(200, 150, marginMm: 70)
+            .WithReserved(new[] { SheetLayoutTemplate.RightEdgeStrip(200, 150, 200) });
+
+        var layout = SheetLayout.Arrange(template, new[] { Plan(40, 40), Legend("legend.summary", 40, 40) });
+
+        Assert.Single(layout.IssuesOf(SheetLayoutIssueKind.NoContentRegion));
+        Assert.Empty(layout.IssuesOf(SheetLayoutIssueKind.DoesNotFit));
+        Assert.False(layout.CanBePlaced);
+    }
+
+    [Fact]
+    public void MovingAViewportInThePreviewRunsTheSameCollisionCheck()
+    {
+        var layout = SheetLayout.Arrange(SheetLayoutTemplate.Default, new[] { Plan(), Legend("legend.summary") });
+
+        var moved = layout.WithSlotMovedTo("legend.summary", layout.Slot("plan")!.CenterXMm, layout.Slot("plan")!.CenterYMm);
+
+        Assert.Empty(layout.Issues);
+        Assert.Single(moved.IssuesOf(SheetLayoutIssueKind.Overlap));
+        Assert.Equal(SheetSlotPlacement.Manual, moved.Slot("legend.summary")!.Placement);
+    }
+
+    [Fact]
+    public void MovingAViewportThatIsNotOnTheSheetIsRejected()
+    {
+        var layout = SheetLayout.Arrange(SheetLayoutTemplate.Default, new[] { Plan() });
+
+        Assert.Throws<ArgumentException>(() => layout.WithSlotMovedTo("legend.summary", 100, 100));
+    }
+
+    [Fact]
+    public void WhatOnlyRevitKnowsCanBeAddedAndStillBlocks()
+    {
+        var layout = SheetLayout.Arrange(SheetLayoutTemplate.Default, new[] { Plan() });
+
+        var withReported = layout.WithReportedIssues(new[]
+        {
+            new SheetLayoutIssue(
+                SheetLayoutIssueKind.ViewAlreadyPlaced,
+                SheetLayoutIssueSeverity.Blocking,
+                new[] { "plan" },
+                "檢討平面圖已經放在其他圖紙上。",
+                "請先把它從那張圖紙移除，或改用這個工作包自己的檢討平面圖。")
+        });
+
+        Assert.True(layout.CanBePlaced);
+        Assert.False(withReported.CanBePlaced);
+        Assert.Single(withReported.IssuesOf(SheetLayoutIssueKind.ViewAlreadyPlaced));
+    }
+
+    [Fact]
+    public void BlockingIssuesAreListedBeforeWarnings()
+    {
+        var template = SheetLayoutTemplate.Default;
+
+        var layout = SheetLayout.Arrange(
+            template,
+            new[] { Plan(), Legend("legend.summary", minWidth: 600) },
+            new Dictionary<string, SheetRegion> { ["legend.summary"] = new SheetRegion(700, 100, 100, 80) });
+
+        Assert.True(layout.Issues.Count >= 2);
+        Assert.True(layout.Issues[0].IsBlocking);
+        Assert.False(layout.Issues[layout.Issues.Count - 1].IsBlocking);
+    }
+
+    [Fact]
+    public void TwoViewportsCannotShareASlotKey()
+    {
+        Assert.Throws<ArgumentException>(() => SheetLayout.Arrange(
+            SheetLayoutTemplate.Default,
+            new[] { Legend("legend.summary"), Legend("legend.summary") }));
+    }
+
+    [Fact]
+    public void ASheetWithNothingOnItSaysSo()
+    {
+        var layout = SheetLayout.Arrange(SheetLayoutTemplate.Default, Array.Empty<SheetSlotRequest>());
+
+        Assert.Empty(layout.Slots);
+        Assert.Empty(layout.Issues);
+        Assert.True(layout.CanBePlaced);
+        Assert.Contains("沒有要放上去", layout.Summary);
+    }
+
+    [Fact]
+    public void ACleanSheetSaysItIsClean()
+    {
+        var layout = SheetLayout.Arrange(SheetLayoutTemplate.Default, new[] { Plan(), Legend("legend.summary") });
+
+        Assert.Contains("2 個視埠", layout.Summary);
+        Assert.Contains("沒有重疊或超出邊界", layout.Summary);
+    }
+}

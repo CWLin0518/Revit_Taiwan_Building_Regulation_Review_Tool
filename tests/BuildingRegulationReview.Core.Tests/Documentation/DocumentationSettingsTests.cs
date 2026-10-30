@@ -1,0 +1,187 @@
+using System;
+using System.Linq;
+using BuildingRegulationReview.Application.Documentation;
+using Xunit;
+
+namespace BuildingRegulationReview.Core.Tests.Documentation;
+
+/// <summary>
+/// Spec 12.3「內容可由配置檔定義」: the settings schema of P4-T01, and the rule that a template which
+/// cannot produce a readable sheet is refused when it is built rather than when it is drawn.
+/// </summary>
+public class DocumentationSettingsTests
+{
+    [Fact]
+    public void TheDefaultsAreAnA1SheetWithTheTitleBlockDownTheRightHandEdge()
+    {
+        var settings = DocumentationSettings.Default;
+
+        Assert.Equal(SheetLayoutTemplate.A1WidthMm, settings.Layout.PaperWidthMm);
+        Assert.Equal(SheetLayoutTemplate.A1HeightMm, settings.Layout.PaperHeightMm);
+        Assert.Equal(DocumentationSettings.DefaultTextHeightMm, settings.TextHeightMm);
+        Assert.Equal(2, settings.AreaDecimals);
+        Assert.True(settings.IncludeSingleLineDiagram);
+        Assert.Equal("FR", settings.SheetNumberPrefix);
+
+        var strip = Assert.Single(settings.Layout.ReservedRegions);
+        Assert.Equal(SheetLayoutTemplate.A1WidthMm, strip.RightMm);
+        Assert.Equal(SheetLayoutTemplate.DefaultTitleBlockStripMm, strip.WidthMm);
+    }
+
+    [Fact]
+    public void NothingIsPickedForTheUserWithoutSayingSo()
+    {
+        var settings = DocumentationSettings.Default;
+
+        // Both names mean the same thing when left out: the adapter chooses and reports what it
+        // chose, so P4-T03's fallback can carry the warning spec asks for.
+        Assert.Null(settings.TitleBlockTypeName);
+        Assert.Null(settings.LegendTemplateName);
+    }
+
+    [Fact]
+    public void TheSchemaVersionTravelsWithTheSettingsAndTheTemplate()
+    {
+        Assert.Equal("1.0", DocumentationSettings.Default.SchemaVersion);
+        Assert.Equal("1.0", SheetLayoutTemplate.Default.SchemaVersion);
+    }
+
+    [Fact]
+    public void ChangingOneSettingKeepsTheRest()
+    {
+        var settings = DocumentationSettings.Default
+            .WithTextHeight(3.5)
+            .WithAreaDecimals(1)
+            .WithTitleBlock("A1 公制")
+            .WithLegendTemplate("防火檢討圖例樣板")
+            .WithSingleLineDiagram(false);
+
+        Assert.Equal(3.5, settings.TextHeightMm);
+        Assert.Equal(1, settings.AreaDecimals);
+        Assert.Equal("A1 公制", settings.TitleBlockTypeName);
+        Assert.Equal("防火檢討圖例樣板", settings.LegendTemplateName);
+        Assert.False(settings.IncludeSingleLineDiagram);
+        Assert.Equal(SheetLayoutTemplate.A1WidthMm, settings.Layout.PaperWidthMm);
+        Assert.Equal("FR", settings.SheetNumberPrefix);
+    }
+
+    [Fact]
+    public void ABlankNameIsTheSameAsNoName()
+    {
+        var settings = DocumentationSettings.Default.WithTitleBlock("   ").WithLegendTemplate(string.Empty);
+
+        Assert.Null(settings.TitleBlockTypeName);
+        Assert.Null(settings.LegendTemplateName);
+    }
+
+    [Fact]
+    public void ATextHeightNobodyCouldReadIsRefused()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => DocumentationSettings.Default.WithTextHeight(0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => DocumentationSettings.Default.WithTextHeight(0.1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => DocumentationSettings.Default.WithTextHeight(50));
+    }
+
+    [Fact]
+    public void MoreDecimalsThanADrawingCanMeanAreRefused()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => DocumentationSettings.Default.WithAreaDecimals(5));
+        Assert.Throws<ArgumentOutOfRangeException>(() => DocumentationSettings.Default.WithAreaDecimals(-1));
+    }
+
+    [Fact]
+    public void ABlankSheetNumberPrefixIsRefusedRatherThanProducingASheetNumberedNothing()
+    {
+        Assert.Throws<ArgumentException>(() => new DocumentationSettings(sheetNumberPrefix: "  "));
+    }
+
+    [Fact]
+    public void AMarginThatLeavesNoPaperIsRefused()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SheetLayoutTemplate(841, 594, marginMm: 300));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SheetLayoutTemplate(841, 594, marginMm: -1));
+    }
+
+    [Fact]
+    public void APlanColumnThatIsNotAFractionIsRefused()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SheetLayoutTemplate(841, 594, planWidthFraction: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SheetLayoutTemplate(841, 594, planWidthFraction: 1));
+    }
+
+    [Fact]
+    public void PaperThatIsNotPaperIsRefused()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SheetLayoutTemplate(0, 594));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SheetLayoutTemplate(841, double.PositiveInfinity));
+    }
+
+    [Fact]
+    public void ReadingTheRealTitleBlockReplacesThePaperAndTheReservedStrip()
+    {
+        // What the adapter does: the project's own title block, not the default guess.
+        var measured = SheetLayoutTemplate.Default
+            .WithPaper(594, 420)
+            .WithReserved(new[] { new SheetRegion(0, 0, 594, 60) });
+
+        Assert.Equal(594, measured.PaperWidthMm);
+        Assert.Equal(new SheetRegion(0, 0, 594, 60), Assert.Single(measured.ReservedRegions));
+        Assert.Equal(60, measured.ContentRegion.BottomMm);
+        Assert.Equal(DocumentationSettings.Default.Layout.MarginMm, measured.MarginMm);
+    }
+
+    [Fact]
+    public void AnEmptyReservedRegionIsNotKept()
+    {
+        var template = SheetLayoutTemplate.Default.WithReserved(new[] { SheetRegion.Empty });
+
+        Assert.Empty(template.ReservedRegions);
+        Assert.Equal(template.UsableRegion, template.ContentRegion);
+    }
+
+    [Fact]
+    public void TheLegibilityFloorIsAppliedToEverySlotBeforeAnythingIsLaidOut()
+    {
+        var template = SheetLayoutTemplate.Default;
+
+        var resolved = template.Resolve(new SheetSlotRequest("legend", SheetSlotKind.Legend));
+
+        Assert.Equal(template.MinSlotWidthMm, resolved.MinWidthMm);
+        Assert.Equal(template.MinSlotHeightMm, resolved.MinHeightMm);
+        Assert.Equal("legend", resolved.Key);
+        Assert.Equal(SheetSlotKind.Legend, resolved.Kind);
+    }
+
+    [Fact]
+    public void ASlotThatAlreadyAsksForMoreThanTheFloorIsLeftAlone()
+    {
+        var template = SheetLayoutTemplate.Default;
+        var request = new SheetSlotRequest("legend", SheetSlotKind.Legend, "圖例", 200, 300, isOptional: true);
+
+        var resolved = template.Resolve(request);
+
+        Assert.Same(request, resolved);
+        Assert.True(resolved.IsOptional);
+    }
+
+    [Fact]
+    public void ASlotRequestNeedsAKeyAndASizeThatMakesSense()
+    {
+        Assert.Throws<ArgumentException>(() => new SheetSlotRequest(" ", SheetSlotKind.Legend));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SheetSlotRequest("legend", SheetSlotKind.Legend, minWidthMm: -1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SheetSlotRequest("legend", SheetSlotKind.Legend, minHeightMm: double.NaN));
+    }
+
+    [Fact]
+    public void EverySlotKindAndIssueKindHasSomethingToCallItself()
+    {
+        foreach (var kind in Enum.GetValues(typeof(SheetSlotKind)).Cast<SheetSlotKind>())
+            Assert.False(string.IsNullOrWhiteSpace(SheetSlotKindText.Label(kind)));
+
+        foreach (var kind in Enum.GetValues(typeof(LegendBlockKind)).Cast<LegendBlockKind>())
+        {
+            Assert.False(string.IsNullOrWhiteSpace(LegendBlockKindText.Title(kind)));
+            Assert.False(string.IsNullOrWhiteSpace(LegendBlockKindText.EmptyText(kind)));
+        }
+    }
+}

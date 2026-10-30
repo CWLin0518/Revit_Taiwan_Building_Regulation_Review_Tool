@@ -69,6 +69,36 @@ public static class ReviewOutputNaming
         return string.Join(Separator.ToString(), parts);
     }
 
+    /// <summary>The trailing part of the 圖說 sheet's name (spec 12.3).</summary>
+    public const string SheetSuffix = "防火檢討圖說";
+
+    /// <summary>Builds <c>{AreaScheme}_{SourceFloorPlan}_防火檢討圖說</c>, the sheet's default name.</summary>
+    public static string Sheet(string? areaSchemeName, string? sourceFloorPlanName) => string.Join(
+        Separator.ToString(),
+        Clean(areaSchemeName),
+        Clean(sourceFloorPlanName),
+        SheetSuffix);
+
+    /// <summary>The trailing part of a Legend view's name (spec 12.2).</summary>
+    public const string LegendSuffix = "防火檢討圖例";
+
+    /// <summary>Builds <c>{AreaScheme}_{SourceFloorPlan}_防火檢討圖例</c>, the legend view's default name.</summary>
+    public static string Legend(string? areaSchemeName, string? sourceFloorPlanName) => string.Join(
+        Separator.ToString(),
+        Clean(areaSchemeName),
+        Clean(sourceFloorPlanName),
+        LegendSuffix);
+
+    /// <summary>
+    /// Builds <c>{prefix}-{Level}</c>, the sheet number — <c>FR-3F</c>. A sheet number is not a name:
+    /// Revit refuses a duplicate outright, so the caller passes this through
+    /// <see cref="MakeUnique"/> against the numbers already in the project.
+    /// </summary>
+    public static string SheetNumber(string? prefix, string? levelName) => string.Join(
+        "-",
+        Clean(prefix),
+        Clean(levelName));
+
     /// <summary>Builds <c>{AreaScheme}_{SourceFloorPlan}_防火區劃</c>.</summary>
     public static string Default(string? areaSchemeName, string? sourceFloorPlanName) => string.Join(
         Separator.ToString(),
