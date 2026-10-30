@@ -184,4 +184,32 @@ public class DocumentationSettingsTests
             Assert.False(string.IsNullOrWhiteSpace(LegendBlockKindText.EmptyText(kind)));
         }
     }
+
+    /// <summary>
+    /// New paper means a new title block, so the strip measured off the old one cannot come along:
+    /// on larger paper it would float in the middle of the sheet and warn about a title block that
+    /// is not there.
+    /// </summary>
+    [Fact]
+    public void ChangingThePaperDropsTheStripMeasuredOffTheOldTitleBlock()
+    {
+        var a1 = SheetLayoutTemplate.Default;
+        Assert.NotEmpty(a1.ReservedRegions);
+
+        var a0 = a1.WithPaper(1189, 841);
+
+        Assert.Empty(a0.ReservedRegions);
+        Assert.Equal(1189, a0.PaperWidthMm);
+        Assert.Equal(a1.MarginMm, a0.MarginMm);
+    }
+
+    [Fact]
+    public void TheSheetNumberPrefixCanBeChangedLikeEveryOtherSetting()
+    {
+        var settings = DocumentationSettings.Default.WithSheetNumberPrefix("A-FR");
+
+        Assert.Equal("A-FR", settings.SheetNumberPrefix);
+        Assert.Equal(DocumentationSettings.Default.TextHeightMm, settings.TextHeightMm);
+        Assert.Contains("A-FR", settings.ToString());
+    }
 }

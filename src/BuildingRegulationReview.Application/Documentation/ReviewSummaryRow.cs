@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Text;
 using BuildingRegulationReview.Application.Reviews;
 using BuildingRegulationReview.Domain.Reviews;
 using BuildingRegulationReview.Domain.Rules.Expressions;
@@ -41,7 +42,7 @@ public sealed class ReviewSummaryRow
     /// The free text spec 12.1 refuses. A reason that reduces to one of these says nothing a
     /// reader could act on, and a sheet is the last place that can still be fixed.
     /// </summary>
-    private static readonly string[] Untraceable = { "ok", "okay", "pass", "符合", "通過", "正常" };
+    private static readonly string[] Untraceable = { "ok", "okay", "pass", "符合", "通過", "通过", "正常" };
 
     public ReviewSummaryRow(
         string subject,
@@ -163,12 +164,31 @@ public sealed class ReviewSummaryRow
         status == ReviewStatus.ManualReview;
 
     /// <summary>
-    /// Whether a reason is only a restatement of the verdict. Punctuation, dots and spaces are
-    /// stripped first, so <c>...ok</c>, <c>OK.</c> and <c>（ok）</c> are all caught by the one rule.
+    /// Whether a reason is only a restatement of the verdict. The text is folded to its compatibility
+    /// form first and then stripped of punctuation, dots and spaces, so <c>...ok</c>, <c>OK.</c>,
+    /// <c>（ok）</c> and the 全形 <c>ＯＫ</c> a Chinese IME produces are all caught by the one rule —
+    /// 全形 being the likeliest way the text actually arrives here.
     /// </summary>
     private static bool IsUntraceable(string reason)
     {
-        var letters = new string(reason.Where(char.IsLetterOrDigit).ToArray());
+        var letters = new string(Fold(reason).Where(char.IsLetterOrDigit).ToArray());
         return letters.Length > 0 && Untraceable.Contains(letters, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The text with 全形 letters and digits folded to their ASCII equivalents. Text that cannot be
+    /// normalised — a lone surrogate, which no reason a person typed will contain — is judged as it
+    /// was typed rather than letting the guard throw on the way to a drawing.
+    /// </summary>
+    private static string Fold(string text)
+    {
+        try
+        {
+            return text.Normalize(NormalizationForm.FormKC);
+        }
+        catch (ArgumentException)
+        {
+            return text;
+        }
     }
 }

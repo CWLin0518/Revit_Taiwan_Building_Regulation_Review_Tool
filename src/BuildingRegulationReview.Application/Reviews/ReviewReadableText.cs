@@ -176,6 +176,8 @@ public static class ReviewValueText
     {
         if (decimals < 0 || decimals > MaxFixedDecimals)
             throw new ArgumentOutOfRangeException(nameof(decimals), $"A drawing prints 0 to {MaxFixedDecimals} decimals.");
+        if (double.IsNaN(number) || double.IsInfinity(number))
+            throw new ArgumentOutOfRangeException(nameof(number), "A drawing cannot print NaN or ∞; a value that is not finite is 資料不足.");
 
         var format = decimals == 0 ? "#,##0" : "#,##0." + new string('0', decimals);
         return number.ToString(format, CultureInfo.InvariantCulture);

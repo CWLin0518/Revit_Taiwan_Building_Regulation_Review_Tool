@@ -170,4 +170,35 @@ public class ReviewSummaryRowTests
         Assert.Throws<ArgumentOutOfRangeException>(() => new ReviewSummaryRow(
             "甲區", ReviewStatus.NotRun, "第79條", decimals: -1));
     }
+
+    /// <summary>
+    /// Spec 12.1's guard has to catch the 全形 form too: a Chinese IME in its default mode types
+    /// <c>ＯＫ</c>, not <c>OK</c>, so 全形 is the likeliest way a bare verdict actually reaches a sheet.
+    /// </summary>
+    [Theory]
+    [InlineData("ＯＫ")]
+    [InlineData("Ｏｋ")]
+    [InlineData("ｏｋ")]
+    [InlineData("ｐａｓｓ")]
+    [InlineData("ｏｋａｙ")]
+    [InlineData("（ＯＫ）")]
+    [InlineData("通过")]
+    public void AFullWidthRestatementOfTheVerdictIsStillNoReason(string reason)
+    {
+        Assert.Throws<ArgumentException>(() => new ReviewSummaryRow(
+            "甲區", ReviewStatus.ManualReview, "第79條之1第2項", reason: reason));
+    }
+
+    /// <summary>The normalisation must not start swallowing reasons that do say something.</summary>
+    [Theory]
+    [InlineData("合格")]
+    [InlineData("無異常")]
+    [InlineData("牆體防火時效不符合規定")]
+    [InlineData("ＯＫ，但管道間維修門時效待補")]
+    public void NormalisingTheReasonDoesNotStartRejectingRealOnes(string reason)
+    {
+        var row = new ReviewSummaryRow("甲區", ReviewStatus.ManualReview, "第79條之2", reason: reason);
+
+        Assert.Equal(reason, row.Reason);
+    }
 }

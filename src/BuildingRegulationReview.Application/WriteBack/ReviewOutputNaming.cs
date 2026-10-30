@@ -92,7 +92,9 @@ public static class ReviewOutputNaming
     /// <summary>
     /// Builds <c>{prefix}-{Level}</c>, the sheet number — <c>FR-3F</c>. A sheet number is not a name:
     /// Revit refuses a duplicate outright, so the caller passes this through
-    /// <see cref="MakeUnique"/> against the numbers already in the project.
+    /// <see cref="MakeUnique"/> against the numbers already in the project. The prefix comes from
+    /// <c>DocumentationSettings.SheetNumberPrefix</c>, which is never blank; a blank one here falls
+    /// back to 未命名 like every other name in this class rather than throwing.
     /// </summary>
     public static string SheetNumber(string? prefix, string? levelName) => string.Join(
         "-",

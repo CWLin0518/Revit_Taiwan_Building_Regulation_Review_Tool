@@ -243,4 +243,17 @@ public sealed class ReviewReadableTextTests
     [Fact]
     public void More_decimals_than_a_drawing_can_mean_are_refused() =>
         Assert.Throws<ArgumentOutOfRangeException>(() => ReviewValueText.Fixed(150, ReviewValueText.MaxFixedDecimals + 1));
+
+    /// <summary>
+    /// <see cref="ReviewValueText.Fixed"/> exists because a sheet cannot be corrected once it is
+    /// issued, which makes it the last place NaN or ∞ should be allowed to print.
+    /// </summary>
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NegativeInfinity)]
+    public void ADrawingNeverPrintsANumberThatIsNotFinite(double number)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => ReviewValueText.Fixed(number, 2));
+    }
 }

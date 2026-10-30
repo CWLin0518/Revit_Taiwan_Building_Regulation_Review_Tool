@@ -41,14 +41,22 @@ public sealed class SheetLayout
 {
     private readonly IReadOnlyDictionary<string, ViewportSlot> _byKey;
 
+    /// <summary>
+    /// What only the adapter could find out, kept apart from what <see cref="Inspect"/> derives.
+    /// The two are added together once, in the constructor: folding them into one list would make
+    /// every rebuild of this layout re-add the derived issues on top of the previous rebuild's.
+    /// </summary>
+    private readonly IReadOnlyList<SheetLayoutIssue> _reported;
+
     private SheetLayout(SheetLayoutTemplate template, IEnumerable<ViewportSlot> slots, IEnumerable<SheetLayoutIssue>? reported = null)
     {
         Template = template;
         Slots = new ReadOnlyCollection<ViewportSlot>(slots.ToList());
         _byKey = new ReadOnlyDictionary<string, ViewportSlot>(
             Slots.ToDictionary(slot => slot.Key, StringComparer.Ordinal));
+        _reported = new ReadOnlyCollection<SheetLayoutIssue>((reported ?? Array.Empty<SheetLayoutIssue>()).ToList());
         Issues = new ReadOnlyCollection<SheetLayoutIssue>(
-            Inspect(template, Slots).Concat(reported ?? Array.Empty<SheetLayoutIssue>()).ToList());
+            Inspect(template, Slots).Concat(_reported).OrderBy(issue => issue.IsBlocking ? 0 : 1).ToList());
     }
 
     public SheetLayoutTemplate Template { get; }
@@ -102,7 +110,8 @@ public sealed class SheetLayout
 
         return new SheetLayout(
             Template,
-            Slots.Select(slot => ReferenceEquals(slot, target) ? slot.MovedTo(centerXMm, centerYMm) : slot));
+            Slots.Select(slot => ReferenceEquals(slot, target) ? slot.MovedTo(centerXMm, centerYMm) : slot),
+            _reported);
     }
 
     /// <summary>
@@ -112,7 +121,7 @@ public sealed class SheetLayout
     public SheetLayout WithReportedIssues(IEnumerable<SheetLayoutIssue>? issues)
     {
         var list = (issues ?? Array.Empty<SheetLayoutIssue>()).Where(issue => issue is not null).ToList();
-        return list.Count == 0 ? this : new SheetLayout(Template, Slots, Issues.Concat(list));
+        return list.Count == 0 ? this : new SheetLayout(Template, Slots, _reported.Concat(list));
     }
 
     /// <summary>
@@ -157,7 +166,16 @@ public sealed class SheetLayout
 
         var plans = automatic.Where(request => request.Kind == SheetSlotKind.ReviewPlan).ToList();
         var others = automatic.Where(request => request.Kind != SheetSlotKind.ReviewPlan).ToList();
-        var (planColumn, sideColumn) = Columns(template, content, plans.Count > 0, others.Count > 0);
+
+        // The split is made from everything on the sheet, not just what is being laid out now: a
+        // legend the user nudged is still a legend occupying the side column, and the plan must not
+        // grow over it (spec 12.3「更新時應保留位置」). A viewport dragged into the other column is a
+        // different matter — that overlap is the user's own and is reported, not designed around.
+        var (planColumn, sideColumn) = Columns(
+            template,
+            content,
+            ordered.Any(request => request.Kind == SheetSlotKind.ReviewPlan),
+            ordered.Any(request => request.Kind != SheetSlotKind.ReviewPlan));
 
         foreach (var slot in Stack(planColumn, plans, template.GapMm)) placed[slot.Key] = slot;
         foreach (var slot in Stack(sideColumn, others, template.GapMm)) placed[slot.Key] = slot;
@@ -167,8 +185,9 @@ public sealed class SheetLayout
 
     /// <summary>
     /// Splits the content into the plan column and the column everything else stacks down. Whichever
-    /// of the two has nothing in it is not kept back: a sheet with no legend gives the whole content
-    /// region to the plan.
+    /// of the two has nothing on the sheet at all is not kept back: a sheet with no legend gives the
+    /// whole content region to the plan. A legend that is on the sheet but manually placed does keep
+    /// its column back, even though it is not the one being stacked into it.
     /// </summary>
     private static (SheetRegion Plan, SheetRegion Side) Columns(
         SheetLayoutTemplate template,
@@ -248,8 +267,9 @@ public sealed class SheetLayout
     }
 
     /// <summary>
-    /// Everything wrong with a set of placed slots, whoever placed them. Blocking first, and in a
-    /// fixed order within that, so the same layout always reports the same list.
+    /// Everything wrong with a set of placed slots, whoever placed them, in a fixed order so the
+    /// same layout always reports the same list. The constructor is what sorts blocking first,
+    /// across these and the adapter's reported issues together.
     /// </summary>
     private static IEnumerable<SheetLayoutIssue> Inspect(SheetLayoutTemplate template, IReadOnlyList<ViewportSlot> slots)
     {
@@ -279,7 +299,7 @@ public sealed class SheetLayout
             foreach (var reserved in template.ReservedRegions.Where(reserved => slot.Region.Overlaps(reserved)))
                 issues.Add(SheetLayoutIssue.TitleBlockReserved(slot, reserved));
 
-        return issues.OrderBy(issue => issue.IsBlocking ? 0 : 1);
+        return issues;
     }
 
     public override string ToString() => Summary;

@@ -119,13 +119,18 @@ public sealed class DocumentationSettings
     public DocumentationSettings WithSingleLineDiagram(bool include) => new DocumentationSettings(
         Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, include, SheetNumberPrefix);
 
+    public DocumentationSettings WithSheetNumberPrefix(string? sheetNumberPrefix) => new DocumentationSettings(
+        Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram, sheetNumberPrefix);
+
     public override string ToString() => string.Format(
         CultureInfo.InvariantCulture,
-        "{0}；文字 {1:0.##} mm；面積 {2} 位小數；單線圖{3}",
+        "{0}；文字 {1:0.##} mm；面積 {2} 位小數；單線圖{3}；圖號前綴 {4}；圖框 {5}",
         Layout,
         TextHeightMm,
         AreaDecimals,
-        IncludeSingleLineDiagram ? "放上圖紙" : "不放上圖紙");
+        IncludeSingleLineDiagram ? "放上圖紙" : "不放上圖紙",
+        SheetNumberPrefix,
+        TitleBlockTypeName ?? "由專案決定");
 
     private static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value!.Trim();
 }

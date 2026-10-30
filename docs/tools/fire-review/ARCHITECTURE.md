@@ -77,6 +77,14 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   在 Adapter 邊界換一次（AGENT.md §3）。
 - **自動排版不會產生重疊或超出邊界**。欄位放不下時是把視埠縮小並回報「放不下」，不是讓它溢出。
   因此一旦出現重疊或超出邊界，必定來自人工移動過的位置——那正是要告訴使用者的時候。
+  這條是不變量，由 `SheetLayoutTests.AnAutomaticLayoutNeverOverlapsAndNeverLeavesThePaperOnAnyTemplate`
+  以八種極端樣板（無留白、間距大於欄高、間距幾乎等於紙寬、平面幾乎佔滿寬度、最小尺寸大於紙張、
+  保留區蓋滿整張紙、小到不能排版的紙）乘上 0～60 個圖例掃描守住，不是只驗一組版面。
+- **人工位置參與欄位劃分，但工具不替使用者繞開它**。`SheetLayout.Arrange` 判斷「要不要留出圖例欄」
+  時看的是圖紙上**所有**視埠，不只這次要自動排的那些：使用者把圖例挪動幾公釐之後，它仍然是一個
+  佔住側欄的圖例，平面圖不能因此長大並壓上去——否則 SPEC §12.3「更新時應保留位置」會變成
+  「位置保留了，但這張圖紙從此無法更新」。反過來，使用者把視埠拖進另一個欄位而造成的重疊，
+  是使用者自己造成的，工具照實回報、不去設計繞道（矩形欄位也無法繞開紙中央的方塊）。
 - **圖框保留區是提醒而非阻擋**。Revit 允許視埠壓在圖框上，而且很多圖框本來就留了空白給圖說；
   不允許的是悄悄放上去。重疊、超出邊界、放不下才是阻擋。
 - **過期結果能不能出圖不做成設定**。SPEC §12.4 寫的是「不得」，做成選項就等於可以關掉。
@@ -85,8 +93,12 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 
 ### 6.3 待定
 
-- 摘要列的比較符號（`≦`／`≧`）來源：`RuleOutcome.Comparator` 目前沒有寫進 `ReviewResult`，
-  P4-T02 要決定是存進 `ReviewEvidence`、還是由檢討項目（面積為以下、時效為以上）推定。
+- 摘要列的比較符號（`≦`／`≧`）來源：**已定案為存進 `ReviewResult` 與持久化 schema**
+  （使用者 2026-10-31 決定）。`RuleOutcome.Comparator` 目前沒有傳進 `ReviewResult`，P4-T02 要
+  新增該欄位、由 `RuleOutcome.ToReviewResult` 傳下去、`ReviewResultRecord` 加一欄並把
+  `ReviewRun.CurrentSchemaVersion` 升到 `1.2`。注意 `ReviewRunStorageMapper.FromRecord` 現在只接受
+  `1.0`（legacy）與當前版本，升版後**必須**同時讓它接受 `1.1`，否則既有模型裡存的 run 會讀不出來；
+  `1.1` 的 run 沒有符號，摘要列退回由檢討項目推定並標示。
 - Legend／Sheet 的受管理標記：`ManagedElementKey` 要求 Zone ID，圖紙與圖例是整個套件一份，
   P4-T04 要決定是放寬該鍵還是另立一組鍵。
 - `ReviewPackage` 目前只有 `LegendViewUniqueIds`、`SheetUniqueId` 欄位，還沒有對應的

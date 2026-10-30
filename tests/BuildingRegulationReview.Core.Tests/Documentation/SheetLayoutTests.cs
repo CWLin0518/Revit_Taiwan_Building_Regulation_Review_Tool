@@ -358,4 +358,144 @@ public class SheetLayoutTests
         Assert.Contains("2 個視埠", layout.Summary);
         Assert.Contains("沒有重疊或超出邊界", layout.Summary);
     }
+
+    private static SheetLayoutIssue Reported(SheetLayoutIssueKind kind) => new SheetLayoutIssue(
+        kind,
+        SheetLayoutIssueSeverity.Blocking,
+        new[] { "plan" },
+        "只有 Revit 知道的事。",
+        "請處理後再建立圖紙。");
+
+    /// <summary>
+    /// The adapter's issues are added to; the layout's own are not re-derived onto the pile. Before
+    /// the fix every call to <see cref="SheetLayout.WithReportedIssues"/> copied every derived issue
+    /// again, so a sheet with one real problem reported it twice, then three times.
+    /// </summary>
+    [Fact]
+    public void ReportingWhatOnlyRevitKnowsDoesNotDuplicateWhatTheLayoutFoundItself()
+    {
+        var layout = SheetLayout.Arrange(
+            SheetLayoutTemplate.Default,
+            new[] { Plan(), Legend("legend.summary", minWidth: 600) });
+
+        var derived = layout.IssuesOf(SheetLayoutIssueKind.DoesNotFit).Count();
+        Assert.True(derived > 0, "這個版面本身就該有問題，否則測不到重複累加");
+
+        var once = layout.WithReportedIssues(new[] { Reported(SheetLayoutIssueKind.ViewAlreadyPlaced) });
+        var twice = once.WithReportedIssues(new[] { Reported(SheetLayoutIssueKind.ViewNotPlaceable) });
+
+        Assert.Equal(derived, once.IssuesOf(SheetLayoutIssueKind.DoesNotFit).Count());
+        Assert.Equal(derived, twice.IssuesOf(SheetLayoutIssueKind.DoesNotFit).Count());
+        Assert.Equal(layout.Issues.Count + 1, once.Issues.Count);
+        Assert.Equal(layout.Issues.Count + 2, twice.Issues.Count);
+    }
+
+    /// <summary>
+    /// Dragging a box in the preview rebuilds the layout, and what only Revit knew has to survive
+    /// that: a view already on another sheet does not become placeable because the user moved it.
+    /// </summary>
+    [Fact]
+    public void DraggingAViewportKeepsWhatOnlyRevitKnew()
+    {
+        var layout = SheetLayout
+            .Arrange(SheetLayoutTemplate.Default, new[] { Plan(), Legend("legend.summary") })
+            .WithReportedIssues(new[] { Reported(SheetLayoutIssueKind.ViewAlreadyPlaced) });
+
+        Assert.False(layout.CanBePlaced);
+
+        var moved = layout.WithSlotMovedTo("legend.summary", 700, 300);
+
+        Assert.Single(moved.IssuesOf(SheetLayoutIssueKind.ViewAlreadyPlaced));
+        Assert.False(moved.CanBePlaced);
+    }
+
+    /// <summary>
+    /// Spec 12.3「更新時應保留位置」has to leave the sheet updatable. A legend the user nudged still
+    /// holds its column, so the plan is not handed the whole content region and laid on top of it —
+    /// which would block every later update of a sheet whose position was faithfully kept.
+    /// </summary>
+    [Fact]
+    public void NudgingTheLegendDoesNotLetThePlanGrowOverIt()
+    {
+        var template = SheetLayoutTemplate.Default;
+        var requests = new[] { Plan(), Legend("legend.summary") };
+        var where = SheetLayout.Arrange(template, requests).Slot("legend.summary")!.Region;
+
+        var nudged = SheetLayout.Arrange(
+            template,
+            requests,
+            new Dictionary<string, SheetRegion>
+            {
+                ["legend.summary"] = where.CenteredAt(where.CenterXMm, where.CenterYMm - 5)
+            });
+
+        Assert.Equal(SheetSlotPlacement.Manual, nudged.Slot("legend.summary")!.Placement);
+        Assert.Empty(nudged.IssuesOf(SheetLayoutIssueKind.Overlap));
+        Assert.True(nudged.CanBePlaced, nudged.Summary);
+    }
+
+    /// <summary>The same the other way round: a manually placed plan still keeps the plan column.</summary>
+    [Fact]
+    public void AManuallyPlacedPlanStillKeepsItsColumn()
+    {
+        var template = SheetLayoutTemplate.Default;
+        var requests = new[] { Plan(), Legend("legend.summary") };
+        var where = SheetLayout.Arrange(template, requests).Slot("plan")!.Region;
+
+        var kept = SheetLayout.Arrange(
+            template,
+            requests,
+            new Dictionary<string, SheetRegion> { ["plan"] = where });
+
+        Assert.Equal(SheetSlotPlacement.Manual, kept.Slot("plan")!.Placement);
+        Assert.Empty(kept.IssuesOf(SheetLayoutIssueKind.Overlap));
+        Assert.True(kept.CanBePlaced, kept.Summary);
+    }
+
+    private static SheetLayoutTemplate Extreme(string key) => key switch
+    {
+        "預設 A1" => SheetLayoutTemplate.Default,
+        "無留白" => new SheetLayoutTemplate(SheetLayoutTemplate.A1WidthMm, SheetLayoutTemplate.A1HeightMm, marginMm: 0),
+        "間距大於欄高" => new SheetLayoutTemplate(400, 300, marginMm: 0, gapMm: 280),
+        "間距幾乎等於紙寬" => new SheetLayoutTemplate(400, 300, marginMm: 0, gapMm: 399),
+        "平面幾乎佔滿寬度" => new SheetLayoutTemplate(841, 594, planWidthFraction: 0.9999),
+        "最小尺寸大於紙張" => new SheetLayoutTemplate(841, 594, minSlotWidthMm: 5000, minSlotHeightMm: 5000),
+        "保留區蓋滿整張紙" => new SheetLayoutTemplate(
+            841, 594, reservedRegions: new[] { new SheetRegion(0, 0, 841, 594) }),
+        "小到不能排版的紙" => new SheetLayoutTemplate(60, 40, marginMm: 1),
+        _ => throw new ArgumentOutOfRangeException(nameof(key), key)
+    };
+
+    /// <summary>
+    /// ARCHITECTURE §6.2 決策 2 as an invariant rather than one sampled sheet: whatever the template
+    /// and however many viewports are asked for, the automatic layout shrinks and reports
+    /// <see cref="SheetLayoutIssueKind.DoesNotFit"/> instead of overlapping or running off the paper.
+    /// That is what makes an Overlap or an OutsidePaper proof that somebody moved something.
+    /// </summary>
+    [Theory]
+    [InlineData("預設 A1")]
+    [InlineData("無留白")]
+    [InlineData("間距大於欄高")]
+    [InlineData("間距幾乎等於紙寬")]
+    [InlineData("平面幾乎佔滿寬度")]
+    [InlineData("最小尺寸大於紙張")]
+    [InlineData("保留區蓋滿整張紙")]
+    [InlineData("小到不能排版的紙")]
+    public void AnAutomaticLayoutNeverOverlapsAndNeverLeavesThePaperOnAnyTemplate(string templateKey)
+    {
+        var template = Extreme(templateKey);
+
+        foreach (var legendCount in new[] { 0, 1, 2, 3, 7, 20, 60 })
+        {
+            var requests = new List<SheetSlotRequest> { Plan() };
+            for (var i = 0; i < legendCount; i++) requests.Add(Legend("legend." + i, 40, 30 + (i * 10)));
+
+            var layout = SheetLayout.Arrange(template, requests);
+            var where = templateKey + "，" + legendCount + " 個圖例";
+
+            Assert.Empty(layout.IssuesOf(SheetLayoutIssueKind.Overlap));
+            Assert.Empty(layout.IssuesOf(SheetLayoutIssueKind.OutsidePaper));
+            Assert.All(layout.Slots, slot => Assert.True(template.Paper.Contains(slot.Region), where + "：" + slot));
+        }
+    }
 }

@@ -166,9 +166,14 @@ public sealed class SheetLayoutTemplate
     public static SheetRegion RightEdgeStrip(double paperWidthMm, double paperHeightMm, double stripWidthMm) =>
         new SheetRegion(Math.Max(0, paperWidthMm - stripWidthMm), 0, Math.Min(stripWidthMm, paperWidthMm), paperHeightMm);
 
-    /// <summary>The same settings on a different sheet size, which is what reading a title block gives.</summary>
+    /// <summary>
+    /// The same settings on a different sheet size, which is what reading a title block gives. The
+    /// reserved regions do not come along: they were measured off the old title block, and on larger
+    /// paper the strip that hugged the right edge would float in the middle of the sheet and warn
+    /// about a title block that is not there. Follow this with <see cref="WithReserved"/>.
+    /// </summary>
     public SheetLayoutTemplate WithPaper(double paperWidthMm, double paperHeightMm) => new SheetLayoutTemplate(
-        paperWidthMm, paperHeightMm, MarginMm, GapMm, PlanWidthFraction, ReservedRegions, MinSlotWidthMm, MinSlotHeightMm);
+        paperWidthMm, paperHeightMm, MarginMm, GapMm, PlanWidthFraction, null, MinSlotWidthMm, MinSlotHeightMm);
 
     /// <summary>The same settings keeping different paper clear — the strip the adapter measured.</summary>
     public SheetLayoutTemplate WithReserved(IEnumerable<SheetRegion>? reservedRegions) => new SheetLayoutTemplate(

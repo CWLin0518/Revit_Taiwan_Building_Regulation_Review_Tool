@@ -47,7 +47,6 @@ public readonly struct SheetRegion : IEquatable<SheetRegion>
     public double TopMm => BottomMm + HeightMm;
     public double CenterXMm => LeftMm + (WidthMm / 2);
     public double CenterYMm => BottomMm + (HeightMm / 2);
-    public double AreaMm2 => WidthMm * HeightMm;
 
     /// <summary>True when the rectangle has no area, so it can neither hold nor hide anything.</summary>
     public bool IsEmpty => WidthMm <= TouchToleranceMm || HeightMm <= TouchToleranceMm;
@@ -83,7 +82,9 @@ public readonly struct SheetRegion : IEquatable<SheetRegion>
     /// <summary>
     /// Whether <paramref name="other"/> lies wholly inside this rectangle. An edge exactly on an
     /// edge counts as inside, so a slot filling the content region is not reported as hanging out
-    /// of it.
+    /// of it. By the same tolerance a viewport may hang <see cref="TouchToleranceMm"/> past the
+    /// paper without being reported: half a millimetre is below what a plotter resolves, and the
+    /// alternative is an error on every sheet laid out to the edge.
     /// </summary>
     public bool Contains(SheetRegion other) =>
         other.LeftMm >= LeftMm - TouchToleranceMm &&
