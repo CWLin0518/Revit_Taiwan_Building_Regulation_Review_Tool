@@ -1115,6 +1115,11 @@ public sealed class FireReviewIntegrationTests
                 run.CompletedAtUtc!.Value, ReviewRunState.Completed, run.Baseline);
         Assert.All(ReviewTable.Build(membersOnly).Sections.SelectMany(s => s.Entries),
             e => Assert.False(string.IsNullOrEmpty(e.ZoneName), e.ResultId.ToString()));
+
+        // Borrowing the zone's name rebuilds the result, and a rebuild is where a field quietly goes
+        // missing. The 比較符號 spec 12.1 prints has to come out the other side (P4-T02).
+        Assert.All(zoned.Where(r => r.Status is ReviewStatus.Pass or ReviewStatus.Fail),
+            r => Assert.NotNull(r.Comparator));
     }
 
     [Fact]

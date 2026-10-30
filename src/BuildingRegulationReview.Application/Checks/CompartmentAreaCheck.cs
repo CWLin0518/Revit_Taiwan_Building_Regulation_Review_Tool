@@ -241,7 +241,8 @@ public static class CompartmentAreaCheck
 
         var result = new ReviewResult(resultId, runId, set.PackageId, ReviewCheckTypes.CompartmentArea,
             zone.AreaUniqueIds, zone.ZoneIdText, status, outcome.ActualValue, outcome.RequiredValue,
-            outcome.RuleId, outcome.RuleVersion, outcome.LegalReference, message, evidence);
+            outcome.RuleId, outcome.RuleVersion, outcome.LegalReference, message, evidence,
+            comparator: outcome.Comparator);
         return new ZoneAreaFinding(zone, result, outcome, crossCheck, difference, errorCode, vertical);
     }
 

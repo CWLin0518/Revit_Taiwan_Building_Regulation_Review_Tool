@@ -187,7 +187,7 @@ HTTP 200 application/json
 | `fire_review_set_parameters` | W | 用面板的規則寫入參數，只寫與模型不同的值，整批一個交易；支援 `dryRun` |
 | `fire_review_check` | U | 前置掃描與前置檢查：`readiness.items`（Blocking／Warning／Info＋修正方式）、`canRun`、上次結果是否需更新；日誌筆數用 `logLimit` |
 | `fire_review_run` | W | 開始檢討：檢查 → 檢討 → 儲存 → 標示檢討視圖；支援 `dryRun`；回傳總狀態、統計與篩選後的項目；日誌筆數用 `logLimit` |
-| `fire_review_get_results` | U | 最近一次的檢討表，並依目前模型標示需更新（`checkFreshness`，預設 true）；可篩選 |
+| `fire_review_get_results` | U | 最近一次的檢討表，並依目前模型標示需更新（`checkFreshness`，預設 true）；可篩選；每一列含 `comparator`（規則所用的比較符號，如 `≦`；`null` 表示該結果沒有比較，或是 1.1 以前存的 run 沒記錄） |
 | `fire_review_describe_result` | U | 單一項目的完整明細，內容與視窗「複製明細」相同（`checkFreshness` 預設 false） |
 
 `fire_review_check`、`get_results`、`describe_result` 標為 U，是因為它們和視窗開啟時一樣，會把「需更新」等判定寫回套件，但不會產生新的檢討結果。

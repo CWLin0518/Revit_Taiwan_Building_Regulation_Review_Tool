@@ -11,6 +11,7 @@ using BuildingRegulationReview.Domain.Geometry;
 using BuildingRegulationReview.Domain.ReviewPackages;
 using BuildingRegulationReview.Domain.Reviews;
 using BuildingRegulationReview.Domain.Rules;
+using BuildingRegulationReview.Domain.Rules.Expressions;
 using BuildingRegulationReview.Core.Tests.Candidates;
 using Xunit;
 using static BuildingRegulationReview.Core.Tests.Candidates.CandidateModel;
@@ -613,6 +614,45 @@ public sealed class ReviewRunValidityTests
 
         model.DoorProtection = "否";
         Assert.True(Check(restored, model).IsStale);
+    }
+
+    /// <summary>
+    /// Spec 12.1 put the 比較符號 on the result, which took the storage shape to 1.2. The three released
+    /// shapes all have to keep reading: a bump that made the review already saved in somebody's model
+    /// unopenable would cost them the whole review, and 1.1 loses nothing but the sign.
+    /// </summary>
+    [Fact]
+    public void Every_released_storage_shape_still_reads_and_only_the_newest_carries_the_sign()
+    {
+        var model = new Model();
+        var record = ReviewRunStorageMapper.ToRecord(Review(model));
+        var rated = record.Results.First(r => r.CheckType == "FireResistance");
+        var opening = record.Results.First(r => r.CheckType == "OpeningProtection");
+
+        Assert.Equal("1.2", ReviewRun.CurrentSchemaVersion);
+        Assert.Equal(new[] { "1.0", "1.1", "1.2" }, ReviewRunStorageMapper.SupportedSchemaVersions);
+
+        // Stored by name, never by number: reordering the enumeration cannot turn a stored ≧ into ＝.
+        Assert.Equal(nameof(RuleComparator.GreaterOrEqual), rated.Comparator);
+        Assert.Equal(nameof(RuleComparator.Equal), opening.Comparator);
+
+        var current = ReviewRunStorageMapper.FromRecord(record);
+        Assert.Equal(RuleComparator.GreaterOrEqual, current.Result(Guid.Parse(rated.ResultId))!.Comparator);
+        Assert.Equal(RuleComparator.Equal, current.Result(Guid.Parse(opening.ResultId))!.Comparator);
+
+        // A 1.1 run: everything but the sign, which the summary then says it inferred rather than read.
+        var stored = ReviewRunStorageMapper.ToRecord(Review(model));
+        stored.SchemaVersion = ReviewRunStorageMapper.ComparatorlessSchemaVersion;
+        foreach (var result in stored.Results) result.Comparator = string.Empty;
+
+        var earlier = ReviewRunStorageMapper.FromRecord(stored);
+        Assert.Equal(current.Results.Count, earlier.Results.Count);
+        Assert.True(earlier.Baseline.IsRecorded);
+        Assert.All(earlier.Results, r => Assert.Null(r.Comparator));
+
+        // A sign nobody can read is corruption, not an older version: it is refused, never guessed.
+        stored.Results[0].Comparator = "≦";
+        Assert.Throws<InvalidOperationException>(() => ReviewRunStorageMapper.FromRecord(stored));
     }
 
     [Fact]

@@ -340,7 +340,8 @@ public static class VerticalCompartmentCheck
 
         var result = new ReviewResult(resultId, runId, set.PackageId, ReviewCheckTypes.VerticalCompartment,
             new[] { observation.Source.ElementUniqueId }, zone.ZoneIdText, status, outcome.ActualValue, outcome.RequiredValue,
-            outcome.RuleId, outcome.RuleVersion, outcome.LegalReference, message, evidence);
+            outcome.RuleId, outcome.RuleVersion, outcome.LegalReference, message, evidence,
+            comparator: outcome.Comparator);
 
         return new VerticalCompartmentFinding(requirement, result, observation.Source.ElementUniqueId, observation.Category,
             observation.TypeUniqueId, observation.TypeName, device, outcome, errorCode);

@@ -111,12 +111,13 @@
 | 結果模型 | `Domain/Reviews/ReviewResult`、`ReviewStatus`、`ReviewEvidence`、`ReviewRun`、`ReviewOverride` | 六態結果、證據、覆寫 |
 | 規則引擎 | `Domain/Rules/*`、`Application/Rules/RuleSetCompiler` 等 | 結構化、有版本的規則（JSON） |
 | 檢討表與篩選 | `Application/Reviews/ReviewTable`、`ReviewTableFilter` | 統計、分組、篩選 |
-| 明細與可讀文字 | `ReviewEntryReport`、`ReviewReadableText`、`ReviewLegalReference` | 給人看的明細、條文引用 |
+| 明細與可讀文字 | `ReviewEntryReport`（含 `Subject`）、`ReviewReadableText`、`ReviewLegalReference` | 給人看的明細、條文引用；`Subject` 是檢討表與圖說共用的主體寫法（類別「Type」（元素 id）＠區劃） |
+| 需更新標記 | `Application/Reviews/ReviewStaleMark` | 過期列加的〔需更新〕，檢討表與圖說共用一份字 |
 | 前置檢查 | `ReviewReadiness`、`ReviewPreconditions` | 阻擋／提醒＋修正方式 |
 | 失效判定 | `ReviewStaleness`、`ReviewRunValidity`、`ReviewBaselineBuilder` | 模型或規則變動後標示需更新 |
 | 檢討視圖標示 | `ReviewMarkup`、`Revit/Reviews/RevitReviewViewMarker` | 在專用視圖塗色、標示未符合 |
 | 圖說版面與碰撞 | `Application/Documentation/SheetRegion`、`SheetLayoutTemplate`、`SheetSlotRequest`、`ViewportSlot`、`SheetLayout`、`SheetLayoutIssue` | 紙張（公釐）、自動排版、保留人工位置、重新排版、重疊／超出邊界／放不下的可操作錯誤 |
-| 圖說內容模型 | `Application/Documentation/ReviewSummaryRow`、`ReviewLegendModel`、`DocumentationSettings` | 摘要列（拒收不可追溯文字）、四區圖例與所需紙張估算、樣板設定 |
+| 圖說內容模型 | `Application/Documentation/ReviewSummaryRow`、`ReviewSummary`、`ReviewLegendModel`、`DocumentationSettings` | 摘要列（拒收不可追溯文字）、由 `ReviewTable` 建出的區劃檢討摘要與圖紙註記、四區圖例與所需紙張估算、樣板設定 |
 | 檢討套件 | `Domain/ReviewPackages/ReviewPackage`、`IReviewPackageRepository` | 來源視圖與衍生視圖的關聯、狀態 |
 | 工具產生元素的標記與命名 | `Revit/WriteBack/ManagedElementMark`、`ReviewOutputNaming` | 重跑時找回自己建立的元素，不碰使用者的 |
 | 結果型別與錯誤 | `Domain/Common/Result`、`Error`、`Diagnostics/ReviewErrorCode`、`ReviewLog` | 預期內失敗、錯誤碼、日誌 |

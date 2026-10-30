@@ -108,7 +108,8 @@ public sealed class RuleOutcome
         IEnumerable<string>? subjectUniqueIds,
         string? zoneId) =>
         new(resultId, runId, packageId, checkType, subjectUniqueIds, zoneId, Status,
-            ActualValue, RequiredValue, RuleId, RuleVersion, LegalReference, Message, Evidence);
+            ActualValue, RequiredValue, RuleId, RuleVersion, LegalReference, Message, Evidence,
+            comparator: Comparator);
 
     public override string ToString() => $"{Status} ({RuleId}): {Message}";
 }

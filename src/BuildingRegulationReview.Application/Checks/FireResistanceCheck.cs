@@ -361,7 +361,8 @@ public static class FireResistanceCheck
 
         var result = new ReviewResult(resultId, runId, set.PackageId, ReviewCheckTypes.FireResistance,
             new[] { observation.Source.ElementUniqueId }, zone.ZoneIdText, status, outcome.ActualValue, outcome.RequiredValue,
-            outcome.RuleId, outcome.RuleVersion, legalReference, message, evidence);
+            outcome.RuleId, outcome.RuleVersion, legalReference, message, evidence,
+            comparator: outcome.Comparator);
         return new MemberRatingFinding(result, observation.Source.ElementUniqueId, observation.Category,
             observation.TypeUniqueId, observation.TypeName, provided, outcome, null, errorCode, exteriorCurtainWall);
     }
@@ -512,7 +513,7 @@ public static class FireResistanceCheck
             decided.SubjectUniqueIds, decided.ZoneId, decided.Status, decided.ActualValue, decided.RequiredValue,
             decided.RuleId, decided.RuleVersion, decided.LegalReference,
             $"{decided.Message}（區劃「{zone.Name}」的邊界與此{label}的關係無法由幾何判定，但{reason}，故逕行判定，免人工覆核。）",
-            evidence);
+            evidence, comparator: decided.Comparator);
         return new MemberRatingFinding(result, chosen.ElementUniqueId, chosen.Category, chosen.TypeUniqueId, chosen.TypeName,
             chosen.Provided, chosen.Outcome, ambiguity, chosen.ErrorCode, chosen.IsExteriorCurtainWall);
     }

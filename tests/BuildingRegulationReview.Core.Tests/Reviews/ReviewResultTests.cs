@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using BuildingRegulationReview.Domain.Reviews;
+using BuildingRegulationReview.Domain.Rules.Expressions;
 using Xunit;
 
 namespace BuildingRegulationReview.Core.Tests.Reviews;
@@ -21,13 +22,14 @@ public sealed class ReviewResultTests
         DateTime? reviewedAtUtc = null,
         Guid? resultId = null,
         Guid? runId = null,
-        Guid? packageId = null) =>
+        Guid? packageId = null,
+        RuleComparator? comparator = null) =>
         new ReviewResult(
             resultId ?? Guid.NewGuid(), runId ?? RunId, packageId ?? PackageId,
             "CompartmentArea", subjects ?? new[] { "area-1" }, zoneId, status,
             actual, required, "tw-bcr-79-area", "1", "第79條", message,
             new ReviewEvidence(new[] { new ReviewEvidenceItem("zone.area", ReviewValue.Quantity(1200, ReviewUnit.SquareMeter)) }),
-            reviewedBy, reviewedAtUtc);
+            reviewedBy, reviewedAtUtc, comparator);
 
     private static readonly ReviewValue Actual = ReviewValue.Quantity(1600, ReviewUnit.SquareMeter);
     private static readonly ReviewValue Limit = ReviewValue.Quantity(1500, ReviewUnit.SquareMeter);
@@ -155,6 +157,23 @@ public sealed class ReviewResultTests
         Assert.Equal("3", ReviewValue.Quantity(3, ReviewUnit.None).ToString());
         Assert.Equal("是", ReviewValue.OfText("是").ToString());
         Assert.Equal("true", ReviewValue.OfBoolean(true).ToString());
+    }
+
+    /// <summary>
+    /// Spec 12.1: the 圖說 prints 「實際面積 ≦ 規定面積」, so the sign the rule compared with is part of
+    /// the result rather than something the drawing works out from the check type.
+    /// </summary>
+    [Fact]
+    public void A_result_keeps_the_sign_it_was_compared_with()
+    {
+        Assert.Equal(RuleComparator.LessOrEqual,
+            Make(ReviewStatus.Fail, Actual, Limit, comparator: RuleComparator.LessOrEqual).Comparator);
+
+        // Null is a real answer, not an omission: 第79條之2第3項 holds 「第一款」 against
+        // 「第一款或第二款」, which is no one of the six signs.
+        Assert.Null(Make(ReviewStatus.Pass, Actual, Limit).Comparator);
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            Make(ReviewStatus.Pass, Actual, Limit, comparator: (RuleComparator)99));
     }
 
     [Fact]

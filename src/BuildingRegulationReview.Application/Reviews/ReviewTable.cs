@@ -5,6 +5,7 @@ using System.Linq;
 using BuildingRegulationReview.Application.Candidates;
 using BuildingRegulationReview.Application.Checks;
 using BuildingRegulationReview.Domain.Reviews;
+using BuildingRegulationReview.Domain.Rules.Expressions;
 
 namespace BuildingRegulationReview.Application.Reviews;
 
@@ -45,6 +46,16 @@ public static class ReviewVerdictText
         ReviewVerdict.NeedsUpdate => "需更新",
         _ => throw new ArgumentOutOfRangeException(nameof(verdict))
     };
+}
+
+/// <summary>
+/// How a line that can no longer be relied on says so (spec 13.1). One mark, shared by the 檢討表 and
+/// by the 圖說: a reviewer who learns what 〔需更新〕 means on screen reads the same thing on a sheet.
+/// </summary>
+public static class ReviewStaleMark
+{
+    /// <summary>The bracketed 需更新 appended to a status that went stale.</summary>
+    public static readonly string Text = "〔" + ReviewVerdictText.Label(ReviewVerdict.NeedsUpdate) + "〕";
 }
 
 /// <summary>How the table folds many result states into one (spec 11.7).</summary>
@@ -294,6 +305,10 @@ public sealed class ReviewTableEntry
 
     public ReviewValue? ActualValue => Result.ActualValue;
     public ReviewValue? RequiredValue => Result.RequiredValue;
+
+    /// <summary>The sign the rule compared with; null when the result recorded none (spec 12.1).</summary>
+    public RuleComparator? Comparator => Result.Comparator;
+
     public string RuleId => Result.RuleId;
     public string RuleVersion => Result.RuleVersion;
 
@@ -310,7 +325,7 @@ public sealed class ReviewTableEntry
             var text = ReviewStatusText.Label(EffectiveStatus);
             if (IsOverridden) text += $"（人工覆寫，原為{ReviewStatusText.Label(ComputedStatus)}）";
             else if (OverrideNeedsReconfirmation) text += "（人工覆寫需重新確認）";
-            if (IsStale) text += "〔需更新〕";
+            if (IsStale) text += ReviewStaleMark.Text;
             return text;
         }
     }

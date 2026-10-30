@@ -312,7 +312,8 @@ public static class CurtainWallJunctionCheck
 
         var result = new ReviewResult(resultId, runId, set.PackageId, ReviewCheckTypes.CompartmentContinuity,
             junction.SubjectUniqueIds, zone.ZoneIdText, status, outcome.ActualValue, outcome.RequiredValue,
-            outcome.RuleId, outcome.RuleVersion, outcome.LegalReference, message, evidence);
+            outcome.RuleId, outcome.RuleVersion, outcome.LegalReference, message, evidence,
+            comparator: outcome.Comparator);
         return new CurtainWallJunctionFinding(junction, result, outcome, errorCode);
     }
 

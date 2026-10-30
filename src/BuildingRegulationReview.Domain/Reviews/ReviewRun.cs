@@ -20,7 +20,12 @@ public enum ReviewRunState
 /// </summary>
 public sealed class ReviewRun
 {
-    public const string CurrentSchemaVersion = "1.1";
+    /// <summary>
+    /// 1.0 had no evidence and no overrides; 1.1 added both; 1.2 added
+    /// <see cref="ReviewResult.Comparator"/> (spec 12.1). Every one of them is still read — the
+    /// mapper lists them — because a version bump must never make a saved review unreadable.
+    /// </summary>
+    public const string CurrentSchemaVersion = "1.2";
 
     public ReviewRun(
         Guid runId,

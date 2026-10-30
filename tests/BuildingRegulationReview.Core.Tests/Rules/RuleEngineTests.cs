@@ -370,6 +370,11 @@ public sealed class RuleEngineTests
         Assert.Equal("Z-01", result.ZoneId);
         Assert.Equal(outcome.Message, result.Message);
         Assert.Equal(outcome.RequiredValue, result.RequiredValue);
+
+        // Spec 12.1: the 圖說 prints the rule's own sign, so it has to survive the one conversion
+        // between the engine's answer and the result the review stores.
+        Assert.Equal(outcome.Comparator, result.Comparator);
+        Assert.Equal(RuleComparator.LessOrEqual, result.Comparator);
     }
 
     [Fact]

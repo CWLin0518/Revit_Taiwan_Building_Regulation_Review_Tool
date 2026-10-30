@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using BuildingRegulationReview.Application.Rules;
 using BuildingRegulationReview.Domain.Reviews;
+using BuildingRegulationReview.Domain.Rules.Expressions;
 
 namespace BuildingRegulationReview.Application.Reviews;
 
@@ -61,6 +62,14 @@ public sealed class ReviewResultRecord
     public string Status { get; set; } = string.Empty;
     public ReviewValueRecord? ActualValue { get; set; }
     public ReviewValueRecord? RequiredValue { get; set; }
+
+    /// <summary>
+    /// The <see cref="RuleComparator"/> by name; empty when the result compared nothing, when its
+    /// comparison is not one of the six signs, or when the run was stored under schema 1.1 or
+    /// earlier (spec 12.1, <see cref="ReviewResult.Comparator"/>).
+    /// </summary>
+    public string Comparator { get; set; } = string.Empty;
+
     public string RuleId { get; set; } = string.Empty;
     public string RuleVersion { get; set; } = string.Empty;
     public string LegalReference { get; set; } = string.Empty;
@@ -95,6 +104,23 @@ public static class ReviewRunStorageMapper
     /// <summary>The first released shape: no evidence and no overrides. Read as a run that cannot be shown to hold.</summary>
     public const string LegacySchemaVersion = "1.0";
 
+    /// <summary>
+    /// The shape before <see cref="ReviewResult.Comparator"/> existed: evidence and overrides, but no
+    /// sign on a result. Still read in full — only the sign is absent, which a reader reports as
+    /// unknown rather than substituting one (spec 12.1).
+    /// </summary>
+    public const string ComparatorlessSchemaVersion = "1.1";
+
+    /// <summary>
+    /// Every shape this mapper reads, oldest first. A run saved by any released build of the tool
+    /// has to stay readable: refusing an older version would make the review that is already in
+    /// somebody's model unopenable, and a review nobody can open is a review nobody can trust.
+    /// </summary>
+    public static readonly IReadOnlyList<string> SupportedSchemaVersions = new[]
+    {
+        LegacySchemaVersion, ComparatorlessSchemaVersion, ReviewRun.CurrentSchemaVersion
+    };
+
     public static ReviewRunStorageRecord ToRecord(ReviewRun run)
     {
         if (run is null) throw new ArgumentNullException(nameof(run));
@@ -123,7 +149,7 @@ public static class ReviewRunStorageMapper
     {
         if (record is null) throw new ArgumentNullException(nameof(record));
         var legacy = string.Equals(record.SchemaVersion, LegacySchemaVersion, StringComparison.Ordinal);
-        if (!legacy && !string.Equals(record.SchemaVersion, ReviewRun.CurrentSchemaVersion, StringComparison.Ordinal))
+        if (!SupportedSchemaVersions.Contains(record.SchemaVersion, StringComparer.Ordinal))
             throw new NotSupportedException($"Review run schema version '{record.SchemaVersion}' is not supported.");
 
         var runId = ParseId(record.RunId, "RunId");
@@ -197,6 +223,7 @@ public static class ReviewRunStorageMapper
         Status = result.Status.ToString(),
         ActualValue = result.ActualValue is null ? null : ToRecord(result.ActualValue),
         RequiredValue = result.RequiredValue is null ? null : ToRecord(result.RequiredValue),
+        Comparator = result.Comparator?.ToString() ?? string.Empty,
         RuleId = result.RuleId,
         RuleVersion = result.RuleVersion,
         LegalReference = result.LegalReference,
@@ -234,7 +261,10 @@ public static class ReviewRunStorageMapper
             record.Message,
             evidence,
             record.ReviewedBy,
-            record.ReviewedAtUtcTicks == 0 ? null : new DateTime(record.ReviewedAtUtcTicks, DateTimeKind.Utc));
+            record.ReviewedAtUtcTicks == 0 ? null : new DateTime(record.ReviewedAtUtcTicks, DateTimeKind.Utc),
+            string.IsNullOrWhiteSpace(record.Comparator)
+                ? null
+                : ParseName<RuleComparator>(record.Comparator, "comparator"));
     }
 
     private static ReviewValueRecord ToRecord(ReviewValue value) => new ReviewValueRecord

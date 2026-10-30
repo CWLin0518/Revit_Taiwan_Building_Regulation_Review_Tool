@@ -65,7 +65,8 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `SheetSlotRequest`、`ViewportSlot` | `ViewportSlot.cs` | 一個視埠要什麼（key、種類、最小尺寸、是否選填）與拿到哪塊紙（自動／人工位置） |
 | `SheetLayoutIssue` | `SheetLayoutIssue.cs` | SPEC §12.4 的可操作錯誤：重疊、超出邊界、壓到圖框、放不下、沒有可排版空間、不可放置、已在其他圖紙 |
 | `SheetLayout` | `SheetLayout.cs` | `Arrange`（排版）、`WithSlotMovedTo`（預覽拖曳）、`WithReportedIssues`（Revit 才知道的問題）、`CanBePlaced` |
-| `ReviewSummaryRow` | `ReviewSummaryRow.cs` | SPEC §12.1 的摘要列；非符合狀態一定要有理由，且拒收只寫「ok／符合」的不可追溯文字 |
+| `ReviewSummaryRow` | `ReviewSummaryRow.cs` | SPEC §12.1 的摘要列；非符合狀態一定要有理由，且拒收只寫「ok／符合」的不可追溯文字；過期標〔需更新〕、推定符號標在條文括號內 |
+| `ReviewSummary`、`ReviewSummarySection` | `ReviewSummary.cs` | SPEC §12.1 的區劃檢討摘要：由 `ReviewTable` 建出每個檢討項目的摘要列、總狀態、統計與圖紙註記（規則版本、檢討時間、過期、推定符號） |
 | `ReviewLegendModel`、`LegendBlock`、`LegendRow` | `ReviewLegendModel.cs` | SPEC §12.2 的四區圖例；`SlotRequest` 估算所需紙張大小餵給排版 |
 | `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴 |
 
@@ -90,15 +91,37 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 - **過期結果能不能出圖不做成設定**。SPEC §12.4 寫的是「不得」，做成選項就等於可以關掉。
 - **最小可讀尺寸由樣板統一補足**（`SheetLayoutTemplate.Resolve`）：沒宣告尺寸的視埠不會被分到
   高度為零的一條，也不會變成看不見的視埠。
+- **比較符號存在結果裡，不由圖說推算**（使用者 2026-10-31 決定，P4-T02 實作）。
+  `ReviewResult.Comparator` 由規則引擎的 `RuleOutcome.Comparator` 一路傳下來，持久化
+  schema 升到 `1.2`（存名稱不存數字）。`null` 是三種合法答案，不是遺漏：沒有比較的結果；
+  比較方式不屬六個符號的結果（第79條之2第3項拿「第一款」比「第一款或第二款」，那是歸屬而非相等）；
+  以及 `1.1` 以前存的 run。
+- **舊的持久化版本一律續讀，不升版即拒**。`ReviewRunStorageMapper.SupportedSchemaVersions`
+  列出 1.0／1.1／1.2 三種；讀不出來的 run 等於使用者整份檢討作廢。但**讀不懂的符號是毀損而非舊版**，
+  一律拋錯不猜。
+- **Revit Extensible Storage 的已釋出 GUID 不改寫**。加 `Comparator` 一欄另立
+  `BCR_ReviewResult_v2`／`BCR_ReviewRun_v2`（Run 的 `Results` 以子 schema GUID 指向 Result，
+  所以兩個都要新 GUID）。讀取時 `LookupRuns()` 新版優先、舊版續讀（`ResultFrom` 對缺少的
+  `Comparator` 欄位容忍）；遷移發生在 Save：寫入新版後刪掉同一個 DataStorage 上的舊 entity，
+  否則同一個 run 會被讀到兩次、其中一次沒有符號。
+- **符號只在「每條規則方向一致」的檢討項目才推定**（`ReviewSummary.InferredComparator`）。
+  依出貨規則檔 `fire-review-rules.json`：區劃面積全部 `<=`、構件防火時效全部 `>=`、防火門窗全部
+  `==`，可以推定並在該列條文括號內標「比較符號依檢討項目推定」；帷幕牆區劃交接（投射深度／時效
+  `>=` 與遮煙 `==` 混用）、垂直區劃（第79條之2第1項同時要求時效與遮煙性能）、區劃面積免除
+  （不做比較）**不推定**，印「／規定」只說明哪個值是哪個，不宣稱方向。猜錯方向印在圖上收不回來。
+- **摘要由 `ReviewTable` 建，不自己再判一次**。有效狀態（人工覆寫）、過期、區劃名稱、類別、Type、
+  開口種類、第79條之2款次都已由檢討表決定；圖說再算一套就等於第二種意見，而跟自己的檢討表不一致的
+  圖說比沒有圖說更糟（AGENT.md 原則 4）。
+- **人工覆寫的列可以沒有數字，但一定有理由**。覆寫常常正是因為量不到東西，所以
+  `ReviewSummaryRow` 的「有判定就要印數字」守門對 `verdictIsManual` 讓路——代價是這種列一律要通過
+  理由守門（含 `符合` 狀態），因為那行理由就是它全部的依據。
 
 ### 6.3 待定
 
-- 摘要列的比較符號（`≦`／`≧`）來源：**已定案為存進 `ReviewResult` 與持久化 schema**
-  （使用者 2026-10-31 決定）。`RuleOutcome.Comparator` 目前沒有傳進 `ReviewResult`，P4-T02 要
-  新增該欄位、由 `RuleOutcome.ToReviewResult` 傳下去、`ReviewResultRecord` 加一欄並把
-  `ReviewRun.CurrentSchemaVersion` 升到 `1.2`。注意 `ReviewRunStorageMapper.FromRecord` 現在只接受
-  `1.0`（legacy）與當前版本，升版後**必須**同時讓它接受 `1.1`，否則既有模型裡存的 run 會讀不出來；
-  `1.1` 的 run 沒有符號，摘要列退回由檢討項目推定並標示。
+- 摘要列的理由長度上限：目前不截斷，整句 `說明` 都進 `ReviewSummaryRow.Reason`（第79條之4 外牆那幾
+  句有數百字）。斷行與截斷屬版面問題，P4-T04 做預覽與排版時一併決定，不在這裡先挑一個數字。
+- `ReviewSummary` 還沒有圖說專屬的 MCP 工具可讓代理讀到（原則 1）。`fire_review_get_results` 的
+  每一列已補 `comparator`，但整份摘要（含註記、總狀態）要等 P4-T05 的 `fire_review_document_*`。
 - Legend／Sheet 的受管理標記：`ManagedElementKey` 要求 Zone ID，圖紙與圖例是整個套件一份，
   P4-T04 要決定是放寬該鍵還是另立一組鍵。
 - `ReviewPackage` 目前只有 `LegendViewUniqueIds`、`SheetUniqueId` 欄位，還沒有對應的

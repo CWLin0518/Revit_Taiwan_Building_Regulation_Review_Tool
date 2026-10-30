@@ -345,7 +345,8 @@ public static class OpeningProtectionCheck
         var result = new ReviewResult(resultId, runId, set.PackageId, ReviewCheckTypes.OpeningProtection,
             new[] { observation.Source.ElementUniqueId }, zone.ZoneIdText, outcome.Status, outcome.ActualValue, outcome.RequiredValue,
             outcome.RuleId, outcome.RuleVersion, outcome.LegalReference,
-            $"{Subject(observation)}於區劃「{zone.Name}」：{outcome.Message}" + (interior ? MergedAtriums.Note : string.Empty), evidence);
+            $"{Subject(observation)}於區劃「{zone.Name}」：{outcome.Message}" + (interior ? MergedAtriums.Note : string.Empty), evidence,
+            comparator: outcome.Comparator);
 
         return new OpeningProtectionFinding(result, observation.Source.ElementUniqueId, observation.Category,
             OpeningGroups.Of(observation.Category, opening.Host?.IsCurtainWall == true),

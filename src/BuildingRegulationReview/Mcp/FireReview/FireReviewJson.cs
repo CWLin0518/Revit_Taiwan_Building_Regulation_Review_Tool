@@ -8,6 +8,7 @@ using BuildingRegulationReview.Application.Reviews;
 using BuildingRegulationReview.Domain.ReviewPackages;
 using BuildingRegulationReview.Domain.Reviews;
 using BuildingRegulationReview.Domain.Rules;
+using BuildingRegulationReview.Domain.Rules.Expressions;
 using BuildingRegulationReview.FireReview;
 using BuildingRegulationReview.Mcp.Json;
 
@@ -225,6 +226,9 @@ namespace BuildingRegulationReview.Mcp.FireReview
             ["uniqueIds"] = JsonValue.Array(entry.LocateUniqueIds),
             ["actual"] = ReviewValueText.Format(entry.ActualValue),
             ["required"] = ReviewValueText.Format(entry.RequiredValue),
+            // The sign the rule compared with (spec 12.1); null for a run stored before it was kept,
+            // so an agent can tell 「未記錄」 from 「沒有比較」.
+            ["comparator"] = entry.Comparator is null ? JsonValue.Null : RuleComparatorText.Sign(entry.Comparator.Value),
             ["ruleId"] = entry.RuleId,
             ["ruleVersion"] = entry.RuleVersion,
             ["legalReference"] = entry.LegalReference,

@@ -77,20 +77,31 @@ public static class ReviewEntryReport
     {
         if (entry is null) throw new ArgumentNullException(nameof(entry));
 
+        var mark = string.IsNullOrWhiteSpace(markNumber) ? string.Empty : markNumber!.Trim() + "　";
+        var message = Summarize(ReviewFieldText.Humanize(entry.Message), messageLimit);
+        return entry.StatusText + "　" + mark + Subject(entry) + (message.Length == 0 ? string.Empty : "　" + message);
+    }
+
+    /// <summary>
+    /// What a result is about, by element id and 區劃 name rather than by UniqueId: 「RC牆「W1」（元素
+    /// 282773）＠甲區」, or just 「甲區」 for a result whose subject is the 區劃 itself. Shared with the
+    /// 圖說 (spec 12.1), which names the same subjects and must not invent a second way of writing
+    /// them.
+    /// </summary>
+    public static string Subject(ReviewTableEntry entry)
+    {
+        if (entry is null) throw new ArgumentNullException(nameof(entry));
+
         // 第79條之1 is a 區劃 too, so it reads as the 區劃's name rather than as an empty 類別
         // （第79條之1文件 §5.1）.
         var isArea = string.Equals(entry.CheckType, ReviewCheckTypes.CompartmentArea, StringComparison.Ordinal) ||
                      string.Equals(entry.CheckType, ReviewCheckTypes.AreaExemption, StringComparison.Ordinal);
-        var subject = isArea
+        return isArea
             ? entry.ZoneName ?? entry.ZoneId ?? entry.CategoryLabel
             : entry.CategoryLabel +
               (entry.TypeName is null ? string.Empty : "「" + entry.TypeName + "」") +
               Elements(entry) +
               (entry.ZoneName is null ? string.Empty : "＠" + entry.ZoneName);
-
-        var mark = string.IsNullOrWhiteSpace(markNumber) ? string.Empty : markNumber!.Trim() + "　";
-        var message = Summarize(ReviewFieldText.Humanize(entry.Message), messageLimit);
-        return entry.StatusText + "　" + mark + subject + (message.Length == 0 ? string.Empty : "　" + message);
     }
 
     /// <summary>「（元素 282773）」, or 「（元素 282773 等 7 個）」 when one line covers several.</summary>

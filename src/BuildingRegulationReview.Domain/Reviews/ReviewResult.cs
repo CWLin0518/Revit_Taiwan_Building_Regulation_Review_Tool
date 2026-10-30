@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
+using BuildingRegulationReview.Domain.Rules.Expressions;
 
 namespace BuildingRegulationReview.Domain.Reviews;
 
@@ -27,7 +28,8 @@ public sealed class ReviewResult
         string? message,
         ReviewEvidence? evidence = null,
         string? reviewedBy = null,
-        DateTime? reviewedAtUtc = null)
+        DateTime? reviewedAtUtc = null,
+        RuleComparator? comparator = null)
     {
         if (resultId == Guid.Empty) throw new ArgumentException("Result ID cannot be empty.", nameof(resultId));
         if (runId == Guid.Empty) throw new ArgumentException("Run ID cannot be empty.", nameof(runId));
@@ -37,6 +39,8 @@ public sealed class ReviewResult
         if (string.IsNullOrWhiteSpace(ruleId)) throw new ArgumentException("Rule ID is required.", nameof(ruleId));
         if (string.IsNullOrWhiteSpace(ruleVersion)) throw new ArgumentException("Rule version is required.", nameof(ruleVersion));
         if (string.IsNullOrWhiteSpace(legalReference)) throw new ArgumentException("Legal reference is required.", nameof(legalReference));
+        if (comparator is not null && !Enum.IsDefined(typeof(RuleComparator), comparator.Value))
+            throw new ArgumentOutOfRangeException(nameof(comparator));
 
         var subjects = new ReadOnlyCollection<string>((subjectUniqueIds ?? Array.Empty<string>())
             .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim())
@@ -72,6 +76,7 @@ public sealed class ReviewResult
         Status = status;
         ActualValue = actualValue;
         RequiredValue = requiredValue;
+        Comparator = comparator;
         RuleId = ruleId.Trim();
         RuleVersion = ruleVersion.Trim();
         LegalReference = legalReference.Trim();
@@ -90,6 +95,20 @@ public sealed class ReviewResult
     public ReviewStatus Status { get; }
     public ReviewValue? ActualValue { get; }
     public ReviewValue? RequiredValue { get; }
+
+    /// <summary>
+    /// The sign the rule compared the two values with, so a 圖說 can print 「實際面積 ≦ 規定面積」
+    /// rather than guess the direction from the check type (spec 12.1).
+    /// </summary>
+    /// <remarks>
+    /// Null in three cases, all of them legitimate: a result that compared nothing; a result whose
+    /// comparison is not one of the six signs — 第79條之2第3項 holds 「第一款」 against
+    /// 「第一款或第二款」, which is membership, not <see cref="RuleComparator.Equal"/>; and a run
+    /// stored under schema 1.1 or earlier, which had no field for it. A reader must therefore treat
+    /// an absent sign as unknown and say so, never substitute one silently.
+    /// </remarks>
+    public RuleComparator? Comparator { get; }
+
     public string RuleId { get; }
     public string RuleVersion { get; }
     public string LegalReference { get; }

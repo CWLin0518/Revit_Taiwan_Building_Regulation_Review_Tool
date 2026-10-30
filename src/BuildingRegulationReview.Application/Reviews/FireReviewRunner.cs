@@ -383,7 +383,7 @@ public static class FireReviewRunner
             {
                 new ReviewEvidenceItem(ZoneNameField, ReviewValue.OfText(zone.Name))
             })),
-            result.ReviewedBy, result.ReviewedAtUtc);
+            result.ReviewedBy, result.ReviewedAtUtc, result.Comparator);
     }
 
     private const string ZoneNameField = "zone.name";

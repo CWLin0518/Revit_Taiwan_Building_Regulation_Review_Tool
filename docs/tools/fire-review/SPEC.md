@@ -559,7 +559,8 @@ ReviewResult:
 | Task | 狀態 | 說明 |
 | --- | --- | --- |
 | P4-T01 | 完成（2026-10-31） | `Application/Documentation`：`SheetRegion`、`SheetLayoutTemplate`、`SheetSlotRequest`／`ViewportSlot`、`SheetLayoutIssue`、`SheetLayout`、`ReviewSummaryRow`、`ReviewLegendModel`、`DocumentationSettings`。設定 schema 與版面碰撞測試 106 項全數通過（`tests/.../Documentation/`）。2026-10-31 的 code review（subagent）找到並修掉四項：`WithReportedIssues` 重複累加衍生問題、`WithSlotMovedTo` 遺失 Adapter 回報的問題、人工移動過的視埠不參與欄位劃分導致圖紙從此無法更新、不可追溯理由的守門可被全形英數繞過；不變量改用八種極端樣板掃描守住。MCP 實機驗證不適用且未執行（本 Task 沒有 Revit 端程式碼），已登記 V-36（[checklist](../../verification/checklist.md) §3.1）。類別與已定案的設計決定見 [ARCHITECTURE.md](ARCHITECTURE.md) §6；未決事項見 §6.3 |
-| P4-T02～T06 | 未開始 | — |
+| P4-T02 | 完成（2026-10-31） | 比較符號落地到 `ReviewResult.Comparator` 與持久化（run schema 1.1 → **1.2**；`ReviewRunStorageMapper` 同時讀 1.0／1.1／1.2，Revit Extensible Storage 另立 `BCR_ReviewResult_v2`／`BCR_ReviewRun_v2` 並在 Save 時遷移），`Application/Documentation/ReviewSummary`＋`ReviewSummarySection` 由 `ReviewTable` 建出摘要列：六態完整、六種檢討項目各有寫法、人工覆寫與待重新確認各有說法、過期以〔需更新〕標在每一列、精度取自 `DocumentationSettings.AreaDecimals`。未隨結果保存符號的 1.1 run 只在「每條規則方向一致」的三種項目推定（區劃面積 `≦`、構件防火時效 `≧`、防火門窗 `＝`），帷幕牆交接與垂直區劃混用 `≧`／`＝` 故不推定。測試 2562 項全數通過（新增 31 項，並以刻意破壞五處反向驗證）。Revit ES 遷移須實機驗，已登記 **V-37** |
+| P4-T03～T06 | 未開始 | — |
 
 ### 12.1 區劃檢討摘要
 
