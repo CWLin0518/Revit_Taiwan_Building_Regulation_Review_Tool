@@ -228,10 +228,16 @@ public sealed class ReviewSummary
         var decimals = (settings ?? DocumentationSettings.Default).AreaDecimals;
         var runIsStale = table.IsStale || packageStaleness?.IsStale == true;
 
+        // Only a run saved before the sign was stored has one to infer. In a 1.2 run a missing sign
+        // means the result compared nothing — 保留判斷, 不適用, 歧義 — and inferring one there would
+        // print a comparison nobody made, under a note telling the user to re-run a review that
+        // would not change it (spec 12.1).
+        var signsMayBeInferred = !ReviewRunStorageMapper.RecordsComparators(table.Run.SchemaVersion);
+
         var sections = table.Sections.Select(section => new ReviewSummarySection(
             section.CheckType,
             section.Title,
-            section.Entries.Select(entry => Row(entry, decimals, runIsStale)),
+            section.Entries.Select(entry => Row(entry, decimals, runIsStale, signsMayBeInferred)),
             runIsStale));
 
         // A result of a check type the table has no row for is still a result, and the table keeps it
@@ -242,7 +248,7 @@ public sealed class ReviewSummary
             .Select(g => new ReviewSummarySection(
                 g.Key,
                 ReviewTable.Title(g.Key),
-                g.Select(entry => Row(entry, decimals, runIsStale)),
+                g.Select(entry => Row(entry, decimals, runIsStale, signsMayBeInferred)),
                 runIsStale));
 
         return new ReviewSummary(table, packageStaleness, decimals, sections.Concat(extra));
@@ -253,9 +259,14 @@ public sealed class ReviewSummary
     /// word the 主體 of a 垂直區劃 line, which of the two reasons applies, and whether a sign may be
     /// inferred when none was recorded.
     /// </summary>
-    private static ReviewSummaryRow Row(ReviewTableEntry entry, int decimals, bool runIsStale)
+    private static ReviewSummaryRow Row(ReviewTableEntry entry, int decimals, bool runIsStale, bool signsMayBeInferred)
     {
-        var comparator = entry.Comparator ?? InferredComparator(entry.CheckType);
+        // A sign is only ever inferred onto a line that prints both values: without them there was
+        // no comparison to put a sign on, whatever the check type usually does.
+        var inferred = signsMayBeInferred && entry.ActualValue is not null && entry.RequiredValue is not null
+            ? InferredComparator(entry.CheckType)
+            : null;
+        var comparator = entry.Comparator ?? inferred;
         var manual = entry.IsOverridden;
 
         return new ReviewSummaryRow(
@@ -268,9 +279,9 @@ public sealed class ReviewSummary
             Reason(entry, manual),
             entry.ResultId,
             decimals,
-            runIsStale || entry.IsStale,
-            entry.Comparator is null && comparator is not null,
-            manual);
+            isStale: runIsStale || entry.IsStale,
+            comparatorIsInferred: entry.Comparator is null && comparator is not null,
+            verdictIsManual: manual);
     }
 
     /// <summary>
@@ -308,6 +319,19 @@ public sealed class ReviewSummary
                 decision.OverriddenBy,
                 decision.OverriddenAtUtc.ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
 
+            // The row's guard looks at the whole sentence, and a 覆寫原因 of 「ok」 wrapped in 人工覆寫（…）
+            // is no longer a bare 「ok」 to it — so the one case the guard exists for would walk
+            // straight onto the sheet. The text a person wrote is kept either way (deleting it would
+            // hide that the override has no basis); what is added is that it explains nothing and
+            // where to look instead.
+            var why = ReviewSummaryRow.IsReasonUntraceable(decision.Reason)
+                ? string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0}（未留下可追溯理由，詳見檢討表結果 {1}）",
+                    decision.Reason.Trim(),
+                    entry.ResultId.ToString("D"))
+                : decision.Reason;
+
             if (manual)
             {
                 return string.Format(
@@ -315,7 +339,7 @@ public sealed class ReviewSummary
                     "人工覆寫（原為{0}；{1}）：{2}",
                     ReviewStatusText.Label(entry.ComputedStatus),
                     who,
-                    decision.Reason);
+                    why);
             }
 
             // An override that awaits reconfirmation decides nothing (spec 11.8), so the line keeps the
@@ -326,7 +350,7 @@ public sealed class ReviewSummary
                 "另有待重新確認之人工覆寫（擬改為{0}；{1}）：{2}",
                 ReviewStatusText.Label(decision.OverriddenStatus),
                 who,
-                decision.Reason);
+                why);
             return text.Length == 0 ? pending : text + "。" + pending;
         }
 
@@ -351,11 +375,12 @@ public sealed class ReviewSummary
 
     /// <summary>
     /// The sign a check type implies, for a run stored before the sign was recorded with the result
-    /// (<see cref="ReviewRunStorageMapper.ComparatorlessSchemaVersion"/>). Only the three check types
-    /// whose every rule compares the same way are inferred:
-    /// 區劃面積 is <c>zone.area &lt;= …</c> throughout, 構件防火時效 is
-    /// <c>element.providedFireRating &gt;= …</c> throughout, and 防火門窗 is
-    /// <c>opening.providedFireProtection == "是"</c> throughout.
+    /// (<see cref="ReviewRunStorageMapper.ComparatorlessSchemaVersion"/>; the caller checks that, and
+    /// that the line has two values to compare, before asking). Only the three check types whose
+    /// every rule compares the same way are inferred: 區劃面積 is <c>zone.area &lt;= …</c> throughout,
+    /// 構件防火時效 is <c>element.providedFireRating &gt;= …</c> throughout, and 防火門窗 is
+    /// <c>== "是"</c> throughout — both of its rules, <c>opening.providedFireProtection</c>
+    /// (第79條第1項防火設備) and <c>opening.providedInsulation</c> (同項阻熱性).
     /// </summary>
     /// <remarks>
     /// 帷幕牆區劃交接 and 垂直區劃 are deliberately not inferred: their rules mix <c>&gt;=</c>

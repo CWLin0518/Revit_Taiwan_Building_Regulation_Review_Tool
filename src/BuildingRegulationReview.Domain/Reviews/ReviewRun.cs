@@ -38,7 +38,8 @@ public sealed class ReviewRun
         DateTime? completedAtUtc = null,
         IEnumerable<ReviewResult>? results = null,
         ReviewBaseline? baseline = null,
-        IEnumerable<ReviewOverride>? overrides = null)
+        IEnumerable<ReviewOverride>? overrides = null,
+        string? schemaVersion = null)
     {
         if (runId == Guid.Empty) throw new ArgumentException("Run ID cannot be empty.", nameof(runId));
         if (packageId == Guid.Empty) throw new ArgumentException("Package ID cannot be empty.", nameof(packageId));
@@ -79,6 +80,7 @@ public sealed class ReviewRun
 
         RunId = runId;
         PackageId = packageId;
+        SchemaVersion = string.IsNullOrWhiteSpace(schemaVersion) ? CurrentSchemaVersion : schemaVersion!.Trim();
         RuleSetId = ruleSetId.Trim();
         RuleSetVersion = ruleSetVersion.Trim();
         BoundaryRevision = boundaryRevision;
@@ -93,7 +95,14 @@ public sealed class ReviewRun
 
     public Guid RunId { get; }
     public Guid PackageId { get; }
-    public string SchemaVersion => CurrentSchemaVersion;
+    /// <summary>
+    /// The shape this run was read from, which is <see cref="CurrentSchemaVersion"/> for one this
+    /// build produced. It is kept rather than assumed because what an older shape did not store is
+    /// not the same fact as a result that has nothing to store: a reader that cannot tell them apart
+    /// would have to treat every absent 比較符號 as 「舊檔沒存」 and tell the user to re-run a review
+    /// that would change nothing (spec 12.1).
+    /// </summary>
+    public string SchemaVersion { get; }
     public string RuleSetId { get; }
     public string RuleSetVersion { get; }
     public int BoundaryRevision { get; }
@@ -130,7 +139,7 @@ public sealed class ReviewRun
     /// <summary>The same run with a different override audit trail.</summary>
     public ReviewRun WithOverrides(IEnumerable<ReviewOverride> overrides) => new ReviewRun(
         RunId, PackageId, RuleSetId, RuleSetVersion, BoundaryRevision, StartedAtUtc, State, CompletedAtUtc,
-        Results, Baseline, overrides);
+        Results, Baseline, overrides, SchemaVersion);
 
     /// <summary>Closes the run with the results it produced.</summary>
     public ReviewRun Complete(
@@ -144,7 +153,11 @@ public sealed class ReviewRun
         if (state == ReviewRunState.Running)
             throw new ArgumentOutOfRangeException(nameof(state), "Closing a run needs a final state.");
 
+        // Closing produces this build's results, so the closed run carries this build's shape rather
+        // than the one it was read under — a run can only be closed while it is still Running, and
+        // what is saved from here is written by the current mapper.
         return new ReviewRun(RunId, PackageId, RuleSetId, RuleSetVersion, BoundaryRevision,
-            StartedAtUtc, state, completedAtUtc, results, baseline ?? Baseline);
+            StartedAtUtc, state, completedAtUtc, results, baseline ?? Baseline,
+            schemaVersion: CurrentSchemaVersion);
     }
 }

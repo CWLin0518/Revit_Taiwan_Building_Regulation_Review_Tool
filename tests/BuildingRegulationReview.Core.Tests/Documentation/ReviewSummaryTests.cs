@@ -1,12 +1,16 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text.Json;
 using BuildingRegulationReview.Application.Checks;
 using BuildingRegulationReview.Application.Documentation;
 using BuildingRegulationReview.Application.ReviewPackages;
 using BuildingRegulationReview.Application.Reviews;
+using BuildingRegulationReview.Application.Rules;
 using BuildingRegulationReview.Domain.ReviewPackages;
 using BuildingRegulationReview.Domain.Reviews;
+using BuildingRegulationReview.Domain.Rules;
 using BuildingRegulationReview.Domain.Rules.Expressions;
 using Xunit;
 
@@ -64,6 +68,22 @@ public sealed class ReviewSummaryTests
 
     private static ReviewSummary Summary(params ReviewResult[] results) =>
         ReviewSummary.Build(ReviewTable.Build(Run(results)));
+
+    /// <summary>
+    /// The same results as they come back out of storage 1.1, the shape that stored no 比較符號. It
+    /// round-trips through the mapper rather than setting a flag, so the test sees what a model saved
+    /// by that build actually produces — including the run remembering which shape it was read from.
+    /// </summary>
+    private static ReviewRun LegacyRun(params ReviewResult[] results)
+    {
+        var record = ReviewRunStorageMapper.ToRecord(Run(results));
+        record.SchemaVersion = ReviewRunStorageMapper.ComparatorlessSchemaVersion;
+        foreach (var result in record.Results) result.Comparator = string.Empty;
+        return ReviewRunStorageMapper.FromRecord(record);
+    }
+
+    private static ReviewSummary LegacySummary(params ReviewResult[] results) =>
+        ReviewSummary.Build(ReviewTable.Build(LegacyRun(results)));
 
     private static ReviewSummaryRow Only(ReviewSummary summary, string checkType) =>
         Assert.Single(summary.Section(checkType).Rows);
@@ -264,7 +284,7 @@ public sealed class ReviewSummaryTests
     [InlineData(ReviewCheckTypes.OpeningProtection, "＝")]
     public void A_sign_that_was_never_recorded_is_inferred_only_where_every_rule_agrees(string checkType, string sign)
     {
-        var summary = Summary(Result(checkType, ReviewStatus.Pass, Area(1480), Area(1500)));
+        var summary = LegacySummary(Result(checkType, ReviewStatus.Pass, Area(1480), Area(1500)));
         var row = Only(summary, checkType);
 
         Assert.True(row.ComparatorIsInferred);
@@ -285,7 +305,7 @@ public sealed class ReviewSummaryTests
     [InlineData(ReviewCheckTypes.AreaExemption)]
     public void A_check_type_whose_rules_disagree_gets_no_guessed_sign(string checkType)
     {
-        var summary = Summary(Result(checkType, ReviewStatus.Pass, Minutes(60), Minutes(30)));
+        var summary = LegacySummary(Result(checkType, ReviewStatus.Pass, Minutes(60), Minutes(30)));
         var row = Only(summary, checkType);
 
         Assert.Null(row.Comparator);
@@ -294,6 +314,147 @@ public sealed class ReviewSummaryTests
         Assert.Equal(0, summary.InferredComparatorCount);
         Assert.DoesNotContain(summary.Notes, note => note.Contains("比較符號未隨結果保存"));
     }
+
+    /// <summary>
+    /// The sign is only ever inferred onto a line of a run that could not have stored one. A 1.2 run
+    /// stores the sign with every result that compared something, so a result without one — 保留判斷,
+    /// 不適用, 歧義 — compared nothing, and a sheet that printed 「≦」 there would state a comparison
+    /// nobody made, under a note telling the user to re-run a review that would not change it.
+    /// </summary>
+    [Theory]
+    [InlineData(ReviewCheckTypes.CompartmentArea)]
+    [InlineData(ReviewCheckTypes.FireResistance)]
+    [InlineData(ReviewCheckTypes.OpeningProtection)]
+    public void A_current_run_never_has_a_sign_inferred_onto_a_result_that_compared_nothing(string checkType)
+    {
+        var summary = Summary(Result(checkType, ReviewStatus.ManualReview,
+            message: "區劃範圍有疑義，保留判斷"));
+        var row = Only(summary, checkType);
+
+        Assert.Null(row.Comparator);
+        Assert.False(row.ComparatorIsInferred);
+        Assert.Equal(0, summary.InferredComparatorCount);
+        Assert.DoesNotContain(ReviewSummaryRow.InferredComparatorNote, row.Text);
+        Assert.DoesNotContain(summary.Notes, note => note.Contains("比較符號未隨結果保存"));
+    }
+
+    /// <summary>
+    /// A current run that did compare two values and still recorded no sign: the comparison it made
+    /// was not one of the six (第79條之2第3項's 挑空免除 asks whether 第一款 is among 第一款或第二款,
+    /// which is membership, not 「＝」). The shape it was read from is what settles it — a 1.2 run
+    /// stored every sign it had, so an absent one here is a fact about the result, not about the file,
+    /// and a sheet must not supply the check type's usual sign to a comparison of a different kind.
+    /// </summary>
+    [Fact]
+    public void A_current_run_that_recorded_no_sign_beside_two_values_is_left_without_one()
+    {
+        var summary = Summary(Result(ReviewCheckTypes.CompartmentArea, ReviewStatus.Pass, Area(1480), Area(1500)));
+        var row = Only(summary, ReviewCheckTypes.CompartmentArea);
+
+        Assert.Null(row.Comparator);
+        Assert.False(row.ComparatorIsInferred);
+        Assert.Equal("1,480.00 ㎡" + ReviewSummaryRow.UnknownComparison + "1,500.00 ㎡", row.ComparisonText);
+        Assert.Equal(0, summary.InferredComparatorCount);
+        Assert.DoesNotContain(summary.Notes, note => note.Contains("比較符號未隨結果保存"));
+    }
+
+    /// <summary>
+    /// The same 保留判斷 line in a 1.1 run: there is no sign to infer there either, because there was
+    /// nothing to compare. The run's shape is not on its own a licence to put a sign on a line.
+    /// </summary>
+    [Fact]
+    public void An_old_run_has_no_sign_inferred_onto_a_line_with_nothing_to_compare()
+    {
+        var summary = LegacySummary(Result(ReviewCheckTypes.CompartmentArea, ReviewStatus.ManualReview,
+            message: "區劃範圍有疑義，保留判斷"));
+        var row = Only(summary, ReviewCheckTypes.CompartmentArea);
+
+        Assert.Null(row.Comparator);
+        Assert.False(row.ComparatorIsInferred);
+        Assert.Equal(0, summary.InferredComparatorCount);
+        Assert.Equal(ReviewSummaryRow.NoComparison, row.ComparisonText);
+    }
+
+    /// <summary>
+    /// A result read back from storage keeps the shape it was read under, through the override trail
+    /// a reader then applies to it: 加一筆覆寫 must not turn an old run into a current one, or the
+    /// signs on the rest of its lines would silently disappear.
+    /// </summary>
+    [Fact]
+    public void An_old_run_keeps_its_shape_through_an_override()
+    {
+        var result = Result(ReviewCheckTypes.CompartmentArea, ReviewStatus.Fail, Area(1680), Area(1500),
+            message: "區劃面積超過規定");
+        var legacy = LegacyRun(result);
+        Assert.Equal(ReviewRunStorageMapper.ComparatorlessSchemaVersion, legacy.SchemaVersion);
+
+        var overridden = ReviewOverrides.Apply(legacy, result.ResultId, ReviewStatus.Pass,
+            "另案核准，檢附核准函 1060814830", "王技師", Ended.AddHours(2));
+        Assert.True(overridden.IsSuccess, overridden.Error.ToString());
+        Assert.Equal(ReviewRunStorageMapper.ComparatorlessSchemaVersion, overridden.Value.SchemaVersion);
+
+        var row = Only(ReviewSummary.Build(ReviewTable.Build(overridden.Value)), ReviewCheckTypes.CompartmentArea);
+        Assert.True(row.ComparatorIsInferred);
+        Assert.Contains("≦", row.ComparisonText);
+    }
+
+    /// <summary>
+    /// The inference policy, checked against the rules it was derived from rather than against a list
+    /// written down beside it. A check type may only have its sign inferred while every shipped rule
+    /// of that category compares the same way; the day one adds a rule that compares differently —
+    /// an 阻熱性 時效 under 防火門窗, say — the 「＝」 on an old run's lines becomes a wrong direction
+    /// printed on a drawing, and this is what says so.
+    /// </summary>
+    [Fact]
+    public void The_inference_policy_matches_the_shipped_rules_it_was_derived_from()
+    {
+        var shipped = ShippedRules();
+        var inferredSomewhere = new List<string>();
+
+        foreach (var checkType in ReviewTable.CheckTypes)
+        {
+            var signs = Enum.TryParse<RuleCategory>(checkType, out var category)
+                ? shipped.OfCategory(category).Select(r => r.Requirement.Comparator).Distinct().ToList()
+                : new List<RuleComparator>();
+
+            // 區劃面積免除 has no category at all: 第79條之1 does not go through the engine.
+            var mayBeInferred = signs.Count == 1;
+            var row = Only(
+                LegacySummary(Result(checkType, ReviewStatus.Pass, Minutes(60), Minutes(60))),
+                checkType);
+
+            Assert.Equal(mayBeInferred, row.ComparatorIsInferred);
+            if (mayBeInferred)
+            {
+                Assert.Equal(signs[0], row.Comparator);
+                inferredSomewhere.Add(checkType);
+            }
+            else
+            {
+                Assert.Null(row.Comparator);
+            }
+        }
+
+        // The three the policy names, and only those: a rules file that drifted into agreeing — or out
+        // of it — fails above rather than silently changing what a sheet claims.
+        Assert.Equal(
+            new[] { ReviewCheckTypes.CompartmentArea, ReviewCheckTypes.FireResistance, ReviewCheckTypes.OpeningProtection },
+            inferredSomewhere);
+    }
+
+    private static CompiledRuleSet ShippedRules()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "Rules", "BuiltIn", "fire-review-rules.json");
+        var loaded = RuleSetCompiler.Load(JsonSerializer.Deserialize<RuleSetDocument>(File.ReadAllText(path), Json));
+        Assert.True(loaded.IsSuccess, loaded.IsSuccess ? string.Empty : loaded.Error.ToString());
+        return loaded.Value;
+    }
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
+    };
 
     // --- 人工覆寫（spec 11.8） -----------------------------------------------------------------
 
@@ -341,6 +502,52 @@ public sealed class ReviewSummaryTests
         Assert.False(row.VerdictIsManual);
         Assert.Contains("區劃面積超過規定", row.Reason);
         Assert.Contains("待重新確認之人工覆寫（擬改為符合", row.Reason);
+    }
+
+    /// <summary>
+    /// The one case clause 12.1's reason guard exists for, through the path a sheet actually takes. A
+    /// 覆寫原因 of 「ok」 is the whole justification on the line — the rules said 資料不足 — and
+    /// wrapping it in 人工覆寫（原為…） is enough to make it look like a sentence to a guard that reads
+    /// the whole string. The text a person wrote is kept, and the line says it explains nothing.
+    /// </summary>
+    [Fact]
+    public void An_override_whose_reason_only_restates_the_verdict_is_qualified_on_the_sheet()
+    {
+        var result = Result(ReviewCheckTypes.CompartmentArea, ReviewStatus.InsufficientData,
+            message: "區劃未填用途類組，無法決定規定面積");
+        var run = Run(result);
+        var overridden = ReviewOverrides.Apply(run, result.ResultId, ReviewStatus.Pass, "ＯＫ", "王技師", Ended.AddHours(2));
+        Assert.True(overridden.IsSuccess, overridden.Error.ToString());
+
+        var row = Only(ReviewSummary.Build(ReviewTable.Build(overridden.Value)), ReviewCheckTypes.CompartmentArea);
+
+        Assert.Equal(ReviewStatus.Pass, row.Status);
+        Assert.True(row.VerdictIsManual);
+        Assert.Contains("人工覆寫（原為資料不足；王技師", row.Reason);
+        Assert.Contains("ＯＫ", row.Reason);
+        Assert.Contains("未留下可追溯理由", row.Reason);
+        Assert.Contains(row.ResultId!.Value.ToString("D"), row.Reason);
+    }
+
+    /// <summary>
+    /// The same qualification on an override that is only waiting: it decides nothing yet, and a
+    /// reader still needs to know that the one waiting says nothing.
+    /// </summary>
+    [Fact]
+    public void An_override_awaiting_reconfirmation_is_qualified_the_same_way()
+    {
+        var result = Result(ReviewCheckTypes.CompartmentArea, ReviewStatus.Fail, Area(1680), Area(1500),
+            RuleComparator.LessOrEqual, message: "區劃面積超過規定");
+        var run = Run(result);
+        var overridden = ReviewOverrides.Apply(run, result.ResultId, ReviewStatus.Pass, "pass", "王技師", Ended.AddHours(2)).Value;
+        var suspended = overridden.WithOverrides(overridden.Overrides.Select(o =>
+            o.WithStanding(ReviewOverrideStanding.NeedsReconfirmation, "模型在覆寫後已變更")));
+
+        var row = Only(ReviewSummary.Build(ReviewTable.Build(suspended)), ReviewCheckTypes.CompartmentArea);
+
+        Assert.Equal(ReviewStatus.Fail, row.Status);
+        Assert.Contains("待重新確認之人工覆寫（擬改為符合", row.Reason);
+        Assert.Contains("未留下可追溯理由", row.Reason);
     }
 
     // --- 過期（spec 13.1、12.4） ---------------------------------------------------------------

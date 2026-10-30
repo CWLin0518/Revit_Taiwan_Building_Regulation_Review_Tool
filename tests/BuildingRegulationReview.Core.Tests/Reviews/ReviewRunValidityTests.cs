@@ -650,9 +650,31 @@ public sealed class ReviewRunValidityTests
         Assert.True(earlier.Baseline.IsRecorded);
         Assert.All(earlier.Results, r => Assert.Null(r.Comparator));
 
-        // A sign nobody can read is corruption, not an older version: it is refused, never guessed.
-        stored.Results[0].Comparator = "≦";
-        Assert.Throws<InvalidOperationException>(() => ReviewRunStorageMapper.FromRecord(stored));
+        // The shape is remembered, not assumed: it is the only thing that tells a reader an absent
+        // sign was never stored rather than never measured.
+        Assert.Equal(ReviewRunStorageMapper.ComparatorlessSchemaVersion, earlier.SchemaVersion);
+        Assert.Equal(ReviewRun.CurrentSchemaVersion, current.SchemaVersion);
+        Assert.False(ReviewRunStorageMapper.RecordsComparators(earlier.SchemaVersion));
+        Assert.True(ReviewRunStorageMapper.RecordsComparators(current.SchemaVersion));
+
+        // A sign this build cannot read costs the sheet its sign and nothing else. It decides
+        // nothing — the verdict and both values are stored separately — so refusing it would make a
+        // whole saved review unopenable over one character, which is what reading 1.0 and 1.1 at all
+        // is meant to avoid. The line then prints 「／規定」 and claims no direction.
+        var unreadable = ReviewRunStorageMapper.ToRecord(Review(model));
+        unreadable.Results[0].Comparator = "≦";
+        var tolerated = ReviewRunStorageMapper.FromRecord(unreadable);
+
+        Assert.Null(tolerated.Result(Guid.Parse(unreadable.Results[0].ResultId))!.Comparator);
+        Assert.Equal(current.Results.Count, tolerated.Results.Count);
+        Assert.Equal(
+            current.Result(Guid.Parse(unreadable.Results[0].ResultId))!.Status,
+            tolerated.Result(Guid.Parse(unreadable.Results[0].ResultId))!.Status);
+
+        // Every field a verdict does rest on is still strict.
+        var badStatus = ReviewRunStorageMapper.ToRecord(Review(model));
+        badStatus.Results[0].Status = "Maybe";
+        Assert.Throws<InvalidOperationException>(() => ReviewRunStorageMapper.FromRecord(badStatus));
     }
 
     [Fact]

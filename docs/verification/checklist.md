@@ -133,8 +133,14 @@
 **V-37 檢討結果持久化 1.1 → 1.2 遷移**（2026-10-31 登記，P4-T02）。SPEC §12.1 的比較符號改存進
 `ReviewResult`，所以 run 的持久化 schema 由 `1.1` 升到 `1.2`，Revit Extensible Storage 也另立了
 `BCR_ReviewResult_v2`／`BCR_ReviewRun_v2`（已釋出的 GUID 不改寫）。**單元測試驗得到 mapper 三個版本
-都讀得出來，但驗不到 Extensible Storage 本身**——`Schema.Lookup` 是 Revit session 層級的，舊模型開啟時
-會註冊舊 schema，這段只有實機跑得出來。這一項依原則 5 不得視為通過。
+都讀得出來，但驗不到 Extensible Storage 本身**——`Schema.Lookup` 是 Revit session 層級的，這段只有實機
+跑得出來。這一項依原則 5 不得視為通過。
+
+> P4-T02 的 code review 指出：原本「舊模型開啟時 Revit 會把文件裡的 schema 註冊進 session」是個
+> **未經證實的假設**，一旦不成立，`Schema.Lookup(RunV1Id)` 回 null，舊 run 會讀成「不含任何已知
+> schema」而整份打不開。已改成由外掛自己 `Lookup ?? Build` 保留一份 v1 定義
+> （`ReviewRunSchemas.EnsureLegacy`），不再依賴該假設。**第 1 步因此同時在驗這個修正**：
+> 若舊 run 讀得出來，代表兩條路（文件自己註冊／外掛自己定義）至少一條成立且不衝突。
 
 MCP 驗證未執行：`revit_status` 回「無法連線到 Revit 的建築技術規則檢討外掛（Revit 未開啟，或 MCP
 服務未啟動）」。下次開 Revit 時依序驗（**先備份 `建築防火檢討1.rvt`**，這一項會改寫模型裡的檢討結果）：
@@ -149,6 +155,9 @@ MCP 驗證未執行：`revit_status` 回「無法連線到 Revit 的建築技術
    若出現兩次（其中一次沒有符號），表示 `Save` 沒刪掉同一個 DataStorage 上的舊 entity。
 4. **人工覆寫與過期仍然正常**：覆寫一列後存檔重開，確認覆寫還在、狀態正確；再動一下區劃邊界，確認
    該列變「需更新」。（遷移若把 `Overrides`／`Baseline` 弄掉，這兩項會先壞。）
+5. **舊 run 加覆寫後仍視為舊版**（code review 修正項）：在第 1 步那個 1.1 的 run 上覆寫一列後存檔
+   重開。預期：其餘各列仍標「比較符號依檢討項目推定」。若推定註記整批消失，表示
+   `ReviewRun.SchemaVersion` 沒有經 `WithOverrides` 傳下去（單元測試已守住，這裡是實機確認）。
 
 
 **V-36 圖說輸出**（2026-10-31 登記，AGENT.md 原則 5）。P4-T01 的 code review 依原則 5 要用

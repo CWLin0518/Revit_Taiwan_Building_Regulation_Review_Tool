@@ -97,18 +97,44 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   比較方式不屬六個符號的結果（第79條之2第3項拿「第一款」比「第一款或第二款」，那是歸屬而非相等）；
   以及 `1.1` 以前存的 run。
 - **舊的持久化版本一律續讀，不升版即拒**。`ReviewRunStorageMapper.SupportedSchemaVersions`
-  列出 1.0／1.1／1.2 三種；讀不出來的 run 等於使用者整份檢討作廢。但**讀不懂的符號是毀損而非舊版**，
-  一律拋錯不猜。
+  列出 1.0／1.1／1.2 三種；讀不出來的 run 等於使用者整份檢討作廢。
+- **讀不懂的符號退成「沒有符號」，不讓一個字作廢整份檢討**（P4-T02 code review 修正）。
+  符號不參與判定——判定與兩個值各自分開存——所以 `ReviewRunStorageMapper` 讀到不認得的名稱
+  （未來新增第 7 個 `RuleComparator` 而未升版、或單一欄位毀損）時當 `null`，該列印「／規定」不宣稱
+  方向。拋錯的後果與拒讀舊版一樣：使用者模型裡那份檢討打不開。**判定真正依賴的欄位（狀態、規則、
+  實際值、規定值）仍然嚴格**，讀不懂就拋。
+- **run 記住自己是從哪個 schema 版本讀出來的**（`ReviewRun.SchemaVersion`，P4-T02 code review 修正）。
+  原本回傳常數 `CurrentSchemaVersion`，等於讀完就忘，圖說無從分辨「`1.1` 沒存符號」與「`1.2` 的這個
+  結果本來就沒有比較」。兩者的處置相反（前者可推定、要提示重跑；後者不可推定、重跑也不會變），
+  所以版本隨 `FromRecord` 存進 run，並經 `WithOverrides` 傳下去（`Complete` 產生的是本版結果，固定
+  帶 `CurrentSchemaVersion`）。
 - **Revit Extensible Storage 的已釋出 GUID 不改寫**。加 `Comparator` 一欄另立
   `BCR_ReviewResult_v2`／`BCR_ReviewRun_v2`（Run 的 `Results` 以子 schema GUID 指向 Result，
   所以兩個都要新 GUID）。讀取時 `LookupRuns()` 新版優先、舊版續讀（`ResultFrom` 對缺少的
   `Comparator` 欄位容忍）；遷移發生在 Save：寫入新版後刪掉同一個 DataStorage 上的舊 entity，
   否則同一個 run 會被讀到兩次、其中一次沒有符號。
+- **舊版 schema 由外掛自己定義，不依賴「Revit 開檔會註冊文件裡的 schema」**
+  （`ReviewRunSchemas.EnsureLegacy`，P4-T02 code review 修正）。v1 的 run schema 以子 schema GUID
+  指向 v1 的 result schema，所以讀舊 run 需要兩者都存在；若只 `Schema.Lookup` 而該假設不成立，
+  `LookupRuns()` 會回空、舊 run 讀成「不含任何已知 schema」——正是這次遷移最想避免的事。
+  `Lookup ?? Build` 本來就是冪等的（文件自己註冊過就用那一份），成本只有把 v1 定義逐字保留一份。
+  v1 的定義**不得修改**：已釋出的 GUID 不能換定義。
 - **符號只在「每條規則方向一致」的檢討項目才推定**（`ReviewSummary.InferredComparator`）。
   依出貨規則檔 `fire-review-rules.json`：區劃面積全部 `<=`、構件防火時效全部 `>=`、防火門窗全部
   `==`，可以推定並在該列條文括號內標「比較符號依檢討項目推定」；帷幕牆區劃交接（投射深度／時效
   `>=` 與遮煙 `==` 混用）、垂直區劃（第79條之2第1項同時要求時效與遮煙性能）、區劃面積免除
   （不做比較）**不推定**，印「／規定」只說明哪個值是哪個，不宣稱方向。猜錯方向印在圖上收不回來。
+  這個分類有測試直接讀出貨規則檔核對（`The_inference_policy_matches_the_shipped_rules_it_was_derived_from`），
+  規則檔哪天多一條方向不同的規則，測試會先失敗，而不是讓舊 run 的圖上出現錯的方向。
+- **推定還要再滿足兩個條件**（P4-T02 code review 修正）：run 的來源 schema 版本沒存符號
+  （`ReviewRunStorageMapper.RecordsComparators`），且該列**實際值與規定值都在**。少了前者，
+  `1.2` 的保留判斷／不適用列會被標成「符號未隨結果保存，重新執行檢討即會保存實際符號」——那句話對
+  這些列永遠做不到，等於圖上掛著一個使用者無法消除的警語。少了後者，沒有值可比的列也會拿到符號。
+- **人工覆寫的理由也要過不可追溯守門**（P4-T02 code review 修正）。`ReviewSummaryRow` 的守門看的是
+  組好的整句，而覆寫路徑組出來的是「人工覆寫（原為…；某人，日期）：ok」，永遠不等於裸的「ok」，
+  守門形同虛設——而這正是守門存在的理由：覆寫成「符合」時，那行理由就是圖上全部的依據。
+  `ReviewSummary.Reason` 改成在組句**前**先問 `IsReasonUntraceable(覆寫原因)`，為真時保留原文並附
+  「（未留下可追溯理由，詳見檢討表結果 <id>）」。不刪原文，因為刪掉就看不出這個覆寫沒有依據。
 - **摘要由 `ReviewTable` 建，不自己再判一次**。有效狀態（人工覆寫）、過期、區劃名稱、類別、Type、
   開口種類、第79條之2款次都已由檢討表決定；圖說再算一套就等於第二種意見，而跟自己的檢討表不一致的
   圖說比沒有圖說更糟（AGENT.md 原則 4）。

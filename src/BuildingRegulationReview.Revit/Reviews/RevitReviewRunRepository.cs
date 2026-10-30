@@ -67,8 +67,8 @@ public sealed class RevitReviewRunRepository : IReviewRunRepository
 
     /// <summary>
     /// The run a storage holds, under whichever released schema wrote it. The newest schema wins when
-    /// a storage somehow carries both, so a migration that was interrupted reads as the newer run
-    /// rather than as the one that is missing its 比較符號.
+    /// a storage carries both, so a storage some other build left with two entities reads as the
+    /// newer run rather than as the one that is missing its 比較符號.
     /// </summary>
     private static ReviewRun Read(DataStorage storage)
     {
@@ -85,8 +85,10 @@ public sealed class RevitReviewRunRepository : IReviewRunRepository
     {
         var expected = id.ToString("D");
         var found = new HashSet<ElementId>();
-        // A storage that carries both schemas — a save that was rolled back mid-migration — must be
-        // yielded once, or GetForPackage would report the same run twice.
+        // A storage that carries both schemas must be yielded once, or GetForPackage would report the
+        // same run twice. The migrating save writes v2 and drops v1 in the one transaction, so this
+        // is a guard rather than a state this build produces — which is the point: a storage written
+        // by some other build of the tool is still read once.
         foreach (var schema in ReviewRunSchemas.LookupRuns())
         {
             foreach (var storage in GetStorages(schema).Where(x => string.Equals(
@@ -136,10 +138,11 @@ internal static class ReviewRunSchemas
     internal static readonly Guid RunV1Id = new Guid("966fd4d4-3fba-42b3-912e-9cd3d0819302");
 
     /// <summary>
-    /// The first released result schema: everything of storage 1.1 and no <c>Comparator</c>. Nothing
-    /// reads it by GUID — a stored result is read through its own <c>Entity.Schema</c>, whichever that
-    /// is — but the id stays recorded here, because a released GUID must never be handed to a
-    /// different definition later.
+    /// The first released result schema: everything of storage 1.1 and no <c>Comparator</c>. A stored
+    /// result is read through its own <c>Entity.Schema</c> rather than by this GUID, but the v1 run
+    /// schema names it as the sub-schema of its <c>Results</c> field, so the definition has to exist
+    /// before an old run's results can be read at all (<see cref="EnsureLegacy"/>). Its shape is
+    /// frozen: a released GUID must never be handed a different definition later.
     /// </summary>
     internal static readonly Guid ResultV1Id = new Guid("f45e3cb0-e14b-4958-bbcf-d15cb26b84be");
 
@@ -160,16 +163,92 @@ internal static class ReviewRunSchemas
     /// Every run schema a stored run may carry, newest first. A run saved by an older build keeps
     /// its v1 entity until it is saved again, so reading has to look for both.
     /// </summary>
+    /// <remarks>
+    /// The v1 pair is defined here rather than only looked up. Opening a document normally registers
+    /// the schemas it contains into the session, which would make a lookup enough — but if it ever
+    /// did not, <c>Schema.Lookup(RunV1Id)</c> would return null, the storage would read as holding
+    /// no run of any known schema, and a review already in somebody's model would be unreadable.
+    /// Defining it costs two declarations and does not depend on that being true;
+    /// <see cref="EnsureLegacy"/> is <c>Lookup ?? Build</c>, so a document that did register its own
+    /// definition is still read through that one.
+    /// </remarks>
     internal static IEnumerable<Schema> LookupRuns()
     {
         var current = Schema.Lookup(RunV2Id);
         if (current is not null) yield return current;
-        var legacy = Schema.Lookup(RunV1Id);
-        if (legacy is not null) yield return legacy;
+        yield return EnsureLegacy();
     }
 
-    /// <summary>The newest run schema registered in this Revit session, or null when none is.</summary>
-    internal static Schema? LookupRun() => LookupRuns().FirstOrDefault();
+    /// <summary>
+    /// The first released run schema and the result schema it points at, registered if this session
+    /// has not seen them yet. A released GUID is never given a different definition, so this is the
+    /// v1 shape verbatim: 1.1's result fields, with no <c>Comparator</c>.
+    /// </summary>
+    private static Schema EnsureLegacy()
+    {
+        _ = Schema.Lookup(ValueId) ?? Build(ValueId, "BCR_ReviewValue_v1", "Review value of a stored review run.", b =>
+        {
+            AddSimple<string>(b, "Kind");
+            AddSimple<string>(b, "Number");
+            AddSimple<string>(b, "Unit");
+            AddSimple<string>(b, "Text");
+            AddSimple<bool>(b, "Flag");
+        });
+
+        _ = Schema.Lookup(ResultV1Id) ?? Build(ResultV1Id, "BCR_ReviewResult_v1", "Review result of a stored review run.", b =>
+        {
+            AddSimple<string>(b, "ResultId");
+            AddSimple<string>(b, "CheckType");
+            b.AddArrayField("SubjectUniqueIds", typeof(string));
+            AddSimple<string>(b, "ZoneId");
+            AddSimple<string>(b, "Status");
+            b.AddArrayField("ActualValue", typeof(Entity)).SetSubSchemaGUID(ValueId);
+            b.AddArrayField("RequiredValue", typeof(Entity)).SetSubSchemaGUID(ValueId);
+            AddSimple<string>(b, "RuleId");
+            AddSimple<string>(b, "RuleVersion");
+            AddSimple<string>(b, "LegalReference");
+            AddSimple<string>(b, "Message");
+            b.AddArrayField("EvidenceFields", typeof(string));
+            b.AddArrayField("EvidenceValues", typeof(Entity)).SetSubSchemaGUID(ValueId);
+            AddSimple<string>(b, "ReviewedBy");
+            AddSimple<long>(b, "ReviewedAtUtcTicks");
+        });
+
+        _ = Schema.Lookup(OverrideId) ?? Build(OverrideId, "BCR_ReviewOverride_v1", "Manual override audit entry of a stored review run.", b =>
+        {
+            AddSimple<string>(b, "OverrideId");
+            AddSimple<string>(b, "ResultId");
+            AddSimple<string>(b, "OriginalStatus");
+            AddSimple<string>(b, "OverriddenStatus");
+            AddSimple<string>(b, "Reason");
+            AddSimple<string>(b, "Comment");
+            AddSimple<string>(b, "OverriddenBy");
+            AddSimple<long>(b, "OverriddenAtUtcTicks");
+            AddSimple<string>(b, "RuleVersion");
+            AddSimple<string>(b, "DependencyFingerprint");
+            AddSimple<string>(b, "Standing");
+            AddSimple<string>(b, "StandingReason");
+            AddSimple<string>(b, "PreviousOverrideId");
+        });
+
+        return Schema.Lookup(RunV1Id) ?? Build(RunV1Id, "BCR_ReviewRun_v1", "Taiwan Building Regulation Review run, results, evidence and overrides.", b =>
+        {
+            AddSimple<string>(b, "SchemaVersion");
+            AddSimple<string>(b, "RunId");
+            AddSimple<string>(b, "PackageId");
+            AddSimple<string>(b, "RuleSetId");
+            AddSimple<string>(b, "RuleSetVersion");
+            AddSimple<int>(b, "BoundaryRevision");
+            AddSimple<long>(b, "StartedAtUtcTicks");
+            AddSimple<string>(b, "State");
+            AddSimple<long>(b, "CompletedAtUtcTicks");
+            b.AddArrayField("Results", typeof(Entity)).SetSubSchemaGUID(ResultV1Id);
+            AddSimple<string>(b, "ContextFingerprint");
+            b.AddArrayField("SubjectIds", typeof(string));
+            b.AddArrayField("SubjectFingerprints", typeof(string));
+            b.AddArrayField("Overrides", typeof(Entity)).SetSubSchemaGUID(OverrideId);
+        });
+    }
 
     internal static ReviewRunSchemaSet GetOrCreate()
     {

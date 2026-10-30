@@ -121,6 +121,16 @@ public static class ReviewRunStorageMapper
         LegacySchemaVersion, ComparatorlessSchemaVersion, ReviewRun.CurrentSchemaVersion
     };
 
+    /// <summary>
+    /// Whether a run of this shape stored the 比較符號 with its results. It is the one question a
+    /// reader has to ask before it may infer a sign: in a shape that did store them, a result
+    /// without one has nothing to compare (a 保留判斷 or an 不適用 line) and inferring a 「≦」 for it
+    /// would print a comparison that was never made (spec 12.1).
+    /// </summary>
+    public static bool RecordsComparators(string? schemaVersion) =>
+        !string.Equals(schemaVersion, LegacySchemaVersion, StringComparison.Ordinal) &&
+        !string.Equals(schemaVersion, ComparatorlessSchemaVersion, StringComparison.Ordinal);
+
     public static ReviewRunStorageRecord ToRecord(ReviewRun run)
     {
         if (run is null) throw new ArgumentNullException(nameof(run));
@@ -167,7 +177,8 @@ public static class ReviewRunStorageMapper
             record.CompletedAtUtcTicks == 0 ? null : new DateTime(record.CompletedAtUtcTicks, DateTimeKind.Utc),
             (record.Results ?? new List<ReviewResultRecord>()).Select(x => FromRecord(x, runId, packageId)),
             legacy ? ReviewBaseline.None : BaselineOf(record),
-            legacy ? null : (record.Overrides ?? new List<ReviewOverrideRecord>()).Select(FromRecord));
+            legacy ? null : (record.Overrides ?? new List<ReviewOverrideRecord>()).Select(FromRecord),
+            record.SchemaVersion);
     }
 
     private static ReviewBaseline BaselineOf(ReviewRunStorageRecord record) => new ReviewBaseline(
@@ -262,10 +273,20 @@ public static class ReviewRunStorageMapper
             evidence,
             record.ReviewedBy,
             record.ReviewedAtUtcTicks == 0 ? null : new DateTime(record.ReviewedAtUtcTicks, DateTimeKind.Utc),
-            string.IsNullOrWhiteSpace(record.Comparator)
-                ? null
-                : ParseName<RuleComparator>(record.Comparator, "comparator"));
+            ComparatorFrom(record.Comparator));
     }
+
+    /// <summary>
+    /// The sign a stored result was judged with, or null when it has none. A name this build does
+    /// not know reads as none rather than as corruption: the sign is printed beside the two values
+    /// and decides nothing (<see cref="ReviewResult.Comparator"/>), so a reader that refused it
+    /// would make a whole saved review unopenable over one sign it cannot draw — the same outcome
+    /// this mapper refuses for an older <see cref="SupportedSchemaVersions">schema version</see>. The line
+    /// then prints 「／規定」, which names which value is which without claiming a direction. Every
+    /// field that a verdict does rest on is still strict.
+    /// </summary>
+    private static RuleComparator? ComparatorFrom(string? text) =>
+        RuleSetSchemaValidator.TryParseName<RuleComparator>(text, out var comparator) ? comparator : null;
 
     private static ReviewValueRecord ToRecord(ReviewValue value) => new ReviewValueRecord
     {
