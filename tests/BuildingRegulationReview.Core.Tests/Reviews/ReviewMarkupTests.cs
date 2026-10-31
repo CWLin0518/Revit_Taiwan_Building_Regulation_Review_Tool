@@ -852,6 +852,21 @@ public sealed class ReviewMarkupTests
         Assert.Equal(new[] { "管道間維修門遮煙性能" }, Assert.Single(next.Overrides).Planned!.ShaftRequirements);
     }
 
+    /// <summary>
+    /// 未符合 red is pure red, component by component. The Revit marker builds its <c>Color</c> out
+    /// of these three bytes (<c>RevitReviewViewMarker</c>), replacing the literal
+    /// <c>new Color(255, 0, 0)</c> it used to paint with, so a change to the hex here would silently
+    /// repaint every review view — and the legend of spec 12.2 would still call it 紅色.
+    /// </summary>
+    [Fact]
+    public void The_failure_colour_the_marker_paints_with_is_pure_red()
+    {
+        Assert.Equal<byte>(255, ReviewMarkupColors.Fail.Red);
+        Assert.Equal<byte>(0, ReviewMarkupColors.Fail.Green);
+        Assert.Equal<byte>(0, ReviewMarkupColors.Fail.Blue);
+        Assert.Equal("#FF0000", ReviewMarkupColors.Fail.ToHex());
+    }
+
     [Fact]
     public void The_review_view_has_its_own_default_name_and_container_mark()
     {

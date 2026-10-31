@@ -253,8 +253,15 @@ public sealed class LegendTemplateChoice
         }
 
         var otherHost = host == LegendHostKind.Legend ? LegendHostKind.DraftingView : LegendHostKind.Legend;
-        var wrongKind = available.FirstOrDefault(option =>
-            option.Host == otherHost && string.Equals(option.Name, requested, StringComparison.OrdinalIgnoreCase));
+
+        // Ordered before it is picked, like sameLetters above: when the other kind holds several
+        // templates whose names differ only in case, the name quoted in the warning must not depend
+        // on the order the caller happened to enumerate the project in.
+        var wrongKind = available
+            .Where(option => option.Host == otherHost &&
+                             string.Equals(option.Name, requested, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(option => option.Name, StringComparer.Ordinal)
+            .FirstOrDefault();
 
         warnings.Add(wrongKind is not null
             ? new ManualAction(

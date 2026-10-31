@@ -188,8 +188,15 @@ public sealed class ReviewSummary
     /// <summary>
     /// Spec 12.4「過期結果不得標示為正式完成圖說」, said out loud; null when the results still hold.
     /// </summary>
+    /// <remarks>
+    /// The spec reference stays in this comment and out of the printed line. On a sheet this note
+    /// sits next to real citations of 建築技術規則建築設計施工編 (第79條, 第79條之1 …), and a reader
+    /// cannot tell a 「規則第12.4節」 that means this tool's own spec from an article of the code —
+    /// there is no 第12.4節 in 建築技術規則's 防火區劃, which is 第四節／第79～86條. A drawing that
+    /// gets read as a legal document does not print a section number nobody can look up.
+    /// </remarks>
     public string? StalenessNote => IsStale
-        ? "本摘要之結果已過期，不得作為正式完成圖說（規則第12.4節）：" +
+        ? "本摘要之結果已過期，不得作為正式完成圖說：" +
           (StaleReasons.Count == 0 ? "請重新執行「開始檢討」。" : string.Join("；", StaleReasons))
         : null;
 

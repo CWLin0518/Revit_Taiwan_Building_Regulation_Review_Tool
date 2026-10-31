@@ -26,13 +26,24 @@ namespace BuildingRegulationReview.Application.Documentation;
 /// still explaining last week's colours is worse than no legend.
 /// </para>
 /// <para>
-/// Both sides are normalised the same way: lines trimmed, blank lines dropped. A text note that
-/// came back with a trailing newline is not a change to report, and reporting it would make every
-/// re-run rewrite a legend that already says the right thing.
+/// Both sides are normalised the same way: broken at line breaks, trimmed, blank lines dropped. A
+/// text note that came back with a trailing newline is not a change to report, and reporting it
+/// would make every re-run rewrite a legend that already says the right thing. Splitting matters
+/// for the same reason: a manual override reason is typed into a multi-line box
+/// (<c>FireReviewOverrideDialog</c>), so one <see cref="LegendRow"/> can carry an embedded newline
+/// that this side would count as one line while an adapter reading the note back reports two. Then
+/// no re-run would ever come out <see cref="LegendChange.Unchanged"/>. Normalising to the smaller
+/// unit on both sides makes the comparison independent of how either side packs its lines.
 /// </para>
 /// </remarks>
 public sealed class LegendContent
 {
+    /// <summary>
+    /// Both line breaks, each taken on its own: splitting on either character turns CRLF into one
+    /// break and an empty piece, and the empty piece is dropped with the blank lines.
+    /// </summary>
+    private static readonly char[] LineBreaks = { '\r', '\n' };
+
     private LegendContent(IEnumerable<string> lines, IEnumerable<ZoneColor> swatches)
     {
         Lines = new ReadOnlyCollection<string>(lines.ToList());
@@ -46,7 +57,13 @@ public sealed class LegendContent
     /// <summary>The printed lines, in reading order: each block's title followed by its lines.</summary>
     public IReadOnlyList<string> Lines { get; }
 
-    /// <summary>The colour swatches, in the same reading order as the lines that carry them.</summary>
+    /// <summary>
+    /// The colour swatches, in reading order. This is not a per-line list and is not aligned to
+    /// <see cref="Lines"/>: the nth swatch is the nth <em>coloured row</em>, with the titles, the
+    /// uncoloured rows and the empty-block notices contributing no entry. An adapter reporting what
+    /// it read back lists the swatches it found in reading order and nothing for the lines without
+    /// one; padding the list to match the lines would compare unequal against every run.
+    /// </summary>
     public IReadOnlyList<ZoneColor> Swatches { get; }
 
     public bool IsEmpty => Lines.Count == 0 && Swatches.Count == 0;
@@ -70,13 +87,18 @@ public sealed class LegendContent
         return Of(lines, swatches);
     }
 
-    /// <summary>What the adapter read back out of a legend that is already in the project.</summary>
+    /// <summary>
+    /// What the adapter read back out of a legend that is already in the project. A line holding
+    /// several lines' worth of text is broken up, so it does not matter whether a side reports one
+    /// text note as one string or as the lines it prints.
+    /// </summary>
     /// <param name="lines">The lines the view prints, in reading order.</param>
     /// <param name="swatches">The colours it draws, in the same order.</param>
     public static LegendContent Of(IEnumerable<string>? lines, IEnumerable<ZoneColor>? swatches = null) =>
         new LegendContent(
             (lines ?? Array.Empty<string>())
-                .Select(line => (line ?? string.Empty).Trim())
+                .SelectMany(line => (line ?? string.Empty).Split(LineBreaks))
+                .Select(line => line.Trim())
                 .Where(line => line.Length > 0),
             swatches ?? Array.Empty<ZoneColor>());
 

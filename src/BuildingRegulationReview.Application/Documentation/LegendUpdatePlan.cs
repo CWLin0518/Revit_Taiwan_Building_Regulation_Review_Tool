@@ -177,6 +177,14 @@ public sealed class LegendUpdatePlan
     /// (<see cref="LegendTemplateChoice.CanCreate"/> was false). The reason is that choice's
     /// warning, said once, where the user can act on it.
     /// </summary>
+    /// <remarks>
+    /// The reason is therefore not in <see cref="ManualActions"/>: it would be the same sentence
+    /// twice over for a caller that reports the choice's warnings as well, which it has to — the
+    /// template fallbacks are only ever said there. A caller shows
+    /// <c>choice.Warnings</c> together with <see cref="ManualActions"/>, never one alone. What this
+    /// flag does owe is <see cref="IsEmpty"/>: a blocked plan has no steps, and "no steps" must not
+    /// read as "the project already says the right thing".
+    /// </remarks>
     public bool BlockedByHost { get; }
 
     /// <summary>The step about the legend this run prints; null when nothing could be planned.</summary>
@@ -185,8 +193,17 @@ public sealed class LegendUpdatePlan
     public IReadOnlyList<LegendUpdateStep> Removals =>
         new ReadOnlyCollection<LegendUpdateStep>(Steps.Where(step => step.Change == LegendChange.Remove).ToList());
 
-    /// <summary>True when the project already holds exactly this legend and nothing else to tidy.</summary>
-    public bool IsEmpty => Steps.All(step => step.Change == LegendChange.Unchanged) && ForgottenUniqueIds.Count == 0;
+    /// <summary>
+    /// True when the project already holds exactly this legend and nothing else to tidy — the one
+    /// case a caller may report nothing at all. A <see cref="BlockedByHost"/> plan is never empty:
+    /// it has no steps either, and a caller that took that for "nothing to do" would print a sheet
+    /// with no legend and no word about why.
+    /// </summary>
+    public bool IsEmpty =>
+        !BlockedByHost &&
+        Steps.Count > 0 &&
+        Steps.All(step => step.Change == LegendChange.Unchanged) &&
+        ForgottenUniqueIds.Count == 0;
 
     /// <summary>
     /// Whether the package's <c>LegendViewUniqueIds</c> has to be written back: a legend was created,

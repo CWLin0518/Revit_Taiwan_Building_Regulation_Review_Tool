@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using BuildingRegulationReview.Application.WriteBack;
 using Xunit;
 
@@ -28,6 +29,41 @@ public class ManagedOutputTests
 
         Assert.True(ManagedOutputKey.TryParse(key.ToToken(), out var parsed));
         Assert.Equal(key, parsed);
+    }
+
+    /// <summary>
+    /// Four switches have to learn every new kind — <c>Describe</c>, <c>HasSubject</c>,
+    /// <c>KindToken</c> and <c>TryParseKind</c> — and each throws on one it does not know rather
+    /// than guessing. Driving this off the enum rather than a hand-written list is what makes the
+    /// next kind that forgets one of them fail here, instead of at run time in front of a user.
+    /// </summary>
+    [Fact]
+    public void Every_kind_describes_itself_and_survives_the_round_trip()
+    {
+        var kinds = (ManagedOutputKind[])Enum.GetValues(typeof(ManagedOutputKind));
+        Assert.NotEmpty(kinds);
+
+        var tokens = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var kind in kinds)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(ManagedOutputKey.Describe(kind)));
+
+            var key = ManagedOutputKey.HasSubject(kind)
+                ? new ManagedOutputKey(PackageId, kind, CurtainWallUniqueId)
+                : new ManagedOutputKey(PackageId, kind);
+
+            var token = key.ToToken();
+
+            Assert.True(ManagedOutputKey.TryParse(token, out var parsed), token);
+            Assert.Equal(key, parsed);
+            Assert.Equal(kind, parsed.Kind);
+            Assert.True(ManagedOwnership.BelongsTo(token, PackageId), token);
+            Assert.False(ManagedOwnership.BelongsTo(token, OtherPackageId), token);
+
+            // Two kinds sharing a token would read back as the same container.
+            Assert.True(tokens.Add(token), token);
+        }
     }
 
     [Fact]

@@ -184,12 +184,25 @@ public static class ReviewLegend
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Only colours that are on this drawing are explained. With a <see cref="ReviewMarkupPlan"/> in
-    /// hand that is exact — it is the very plan the adapter drew from, so each row names a kind of
-    /// mark that exists and counts it. Without one the test is the same one the plan applies: a
-    /// 未符合 that is not stale, because a stale failure is never painted (spec 13.1) and a legend
-    /// entry for a colour nobody can find on the sheet sends a reader looking for a mark that was
-    /// never made.
+    /// Only colours that are on this drawing are explained, because a legend entry for a colour
+    /// nobody can find on the sheet sends a reader looking for a mark that was never made. With a
+    /// <see cref="ReviewMarkupPlan"/> in hand that is exact — it is the very plan the adapter drew
+    /// from, so each row names a kind of mark that exists and counts it.
+    /// </para>
+    /// <para>
+    /// Without one the rows are derived from the table the plan would have been built from, by the
+    /// same decisions <see cref="ReviewMarkupPlan.Build"/> makes in the same order: a stale failure
+    /// is never painted (spec 13.1); a 區劃面積 failure becomes a filled region; a failure on an
+    /// element of a linked model is skipped, because the host model cannot override an element it
+    /// does not own; everything else paints the element itself. So a package whose failures all sit
+    /// in a linked model gets no red row — which is the case the old blanket row got wrong, naming
+    /// both kinds of mark whenever anything failed at all.
+    /// </para>
+    /// <para>
+    /// It stays an approximation in one direction: <c>Build</c> also skips a 區劃 whose boundary the
+    /// adapter could not read, which nothing in the Application layer can know. That is why the
+    /// derived rows carry no counts — a count that is off is worse than no count — and why a caller
+    /// holding the plan passes it.
     /// </para>
     /// <para>
     /// Nothing is said about the other five states, for the same reason: they are not drawn in
@@ -212,9 +225,26 @@ public static class ReviewLegend
             if (markup.Bands.Count > 0)
                 yield return RedRow("未符合層間帶", "立面紅色填滿區域（{0} 處）", markup.Bands.Count);
         }
-        else if (summary.Table.Entries.Any(entry => entry.EffectiveStatus == ReviewStatus.Fail && !entry.IsStale))
+        else
         {
-            yield return new LegendRow("未符合", "紅色填滿區域與紅色元素顯示覆寫", red, ReviewStatus.Fail);
+            var painted = summary.Table.Entries
+                .Where(entry => entry.EffectiveStatus == ReviewStatus.Fail && !entry.IsStale)
+                .ToList();
+
+            // 區劃面積 is decided before the linked-model test in Build, so it is not filtered here
+            // either: a 區劃 is a place in the plan, not an element the host model has to own.
+            var hasRegion = painted.Any(IsArea);
+
+            // Everything else is painted on the element, which the host model can only override
+            // when the element is its own.
+            var onElements = painted.Where(entry => !IsArea(entry) && !entry.IsLinked).ToList();
+
+            if (hasRegion)
+                yield return new LegendRow("未符合區劃", "紅色填滿區域", red, ReviewStatus.Fail);
+            if (onElements.Count > 0)
+                yield return new LegendRow("未符合構件與開口", "紅色元素顯示覆寫", red, ReviewStatus.Fail);
+            if (onElements.Any(entry => entry.JunctionKind is not null))
+                yield return new LegendRow("未符合層間帶", "立面紅色填滿區域", red, ReviewStatus.Fail);
         }
 
         var reviewed = new HashSet<string>(
@@ -241,6 +271,9 @@ public static class ReviewLegend
             string.Format(CultureInfo.InvariantCulture, format, count),
             red,
             ReviewStatus.Fail);
+
+        static bool IsArea(ReviewTableEntry entry) =>
+            string.Equals(entry.CheckType, ReviewCheckTypes.CompartmentArea, StringComparison.Ordinal);
     }
 
     /// <summary>

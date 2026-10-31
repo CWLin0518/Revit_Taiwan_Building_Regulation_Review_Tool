@@ -305,11 +305,58 @@ public sealed class ReviewLegendTests
     {
         var legend = Legend(AreaResult(ReviewStatus.Fail, actual: 1680, required: 1500));
 
+        // A 區劃面積 failure is painted as a filled region and nothing else, so that is all the
+        // block says: naming the element override too would describe a mark this sheet has not got.
         var row = Assert.Single(Rows(legend, LegendBlockKind.ColorKey));
-        Assert.Equal("未符合", row.Label);
+        Assert.Equal("未符合區劃", row.Label);
+        Assert.Equal("紅色填滿區域", row.Value);
         Assert.Equal(ReviewMarkupColors.Fail, row.Color);
         Assert.Equal(ZoneColor.FromHex("#FF0000"), row.Color);
         Assert.Equal(ReviewStatus.Fail, row.Status);
+    }
+
+    [Fact]
+    public void A_failure_on_an_element_is_explained_as_an_override_and_not_as_a_region()
+    {
+        var legend = Legend(AreaResult(), Rating("RC15", ReviewStatus.Fail, provided: 30, required: 60));
+
+        var row = Assert.Single(Rows(legend, LegendBlockKind.ColorKey));
+        Assert.Equal("未符合構件與開口", row.Label);
+        Assert.Equal("紅色元素顯示覆寫", row.Value);
+    }
+
+    /// <summary>
+    /// The host view cannot override an element of a linked model, so <see cref="ReviewMarkupPlan"/>
+    /// skips it and nothing on the sheet is red. Explaining red here would be the legend's one
+    /// unforgivable error: naming a colour the reader cannot find.
+    /// </summary>
+    [Fact]
+    public void A_package_whose_only_failure_sits_in_a_linked_model_explains_no_red()
+    {
+        var linked = Result(
+            ReviewCheckTypes.FireResistance,
+            ReviewStatus.Fail,
+            Minutes(30),
+            Minutes(60),
+            RuleComparator.GreaterOrEqual,
+            "建築技術規則建築設計施工編第79條第1項",
+            evidence: TypeEvidence("RC15").Concat(new[]
+            {
+                new ReviewEvidenceItem("source.linkInstanceUniqueId", ReviewValue.OfText("link-instance-1"))
+            }));
+
+        var table = ReviewTable.Build(Run(AreaResult(), linked));
+        Assert.True(Assert.Single(table.Entries, entry => entry.EffectiveStatus == ReviewStatus.Fail).IsLinked);
+
+        var legend = ReviewLegend.Build(ReviewSummary.Build(table));
+
+        Assert.True(legend.Block(LegendBlockKind.ColorKey).IsEmpty);
+
+        // And the plan agrees: it paints nothing and says why.
+        var markup = ReviewMarkupPlan.Build(table, Array.Empty<CandidateZone>());
+        Assert.True(markup.IsSuccess, markup.Error.ToString());
+        Assert.Empty(markup.Value.Overrides);
+        Assert.Empty(markup.Value.Regions);
     }
 
     [Fact]
@@ -456,6 +503,12 @@ public sealed class ReviewLegendTests
         Assert.Equal(summary.StalenessNote, value);
         Assert.Contains("不得作為正式完成圖說", value);
         Assert.Equal("需更新", ReviewVerdictText.Label(summary.Verdict));
+
+        // This line sits on the same sheet as real citations of 建築技術規則 (第79條, 第79條之1 …).
+        // 「規則第12.4節」 was this tool's own spec section, and 建築技術規則's 防火區劃 has no
+        // 第12.4節 at all (it is 第四節／第79～86條), so a reader could not have looked it up.
+        Assert.DoesNotContain("12.4", value);
+        Assert.DoesNotContain("規則第", value);
     }
 
     [Fact]

@@ -137,6 +137,43 @@ public sealed class LegendUpdatePlanTests
     }
 
     [Fact]
+    public void A_row_holding_an_embedded_newline_still_matches_the_lines_the_adapter_reads_back()
+    {
+        // A manual override reason is typed into a multi-line box, so one row can carry a newline.
+        // This side would count that as one line; an adapter reading the note back reports the two
+        // lines it prints. Unless both sides break at line breaks, no re-run of such a package ever
+        // comes out Unchanged — it rewrites the same legend for ever.
+        var legend = new ReviewLegendModel(new[]
+        {
+            new LegendBlock(LegendBlockKind.ZoneAreaSummary, new[]
+            {
+                new LegendRow("甲區", "人工判定：\n現場已另設防火牆\r\n（附照片）")
+            })
+        });
+
+        var asRead = LegendContent.Of(
+            LegendContent.From(legend).Lines.SelectMany(line => line.Split('\n', '\r')),
+            LegendContent.From(legend).Swatches);
+
+        var plan = LegendUpdatePlan.Build(legend, DefaultName, new[] { FirstId }, new[] { Existing(FirstId, DefaultName, asRead) });
+
+        Assert.Equal(LegendChange.Unchanged, Assert.Single(plan.Steps).Change);
+        Assert.True(LegendContent.From(legend).SameAs(asRead));
+
+        // CRLF leaves no empty line behind, so the two sides hold the very same lines. (The blocks
+        // this legend has no rows for follow, each with its own empty-block notice.)
+        Assert.Equal(
+            new[]
+            {
+                LegendBlockKindText.Title(LegendBlockKind.ZoneAreaSummary),
+                "甲區：人工判定：",
+                "現場已另設防火牆",
+                "（附照片）"
+            },
+            LegendContent.From(legend).Lines.Take(4));
+    }
+
+    [Fact]
     public void A_legend_the_adapter_could_not_read_is_rewritten_rather_than_compared_against_nothing()
     {
         var plan = LegendUpdatePlan.Build(
@@ -268,6 +305,33 @@ public sealed class LegendUpdatePlanTests
         Assert.Empty(plan.ManualActions);
         Assert.Single(choice.Warnings);
         Assert.Contains("這次不建立圖例", plan.Summary);
+    }
+
+    [Fact]
+    public void A_plan_with_nowhere_to_put_a_legend_is_not_an_empty_plan()
+    {
+        // IsEmpty is the one case a caller may report nothing at all. A blocked plan has no steps
+        // either, so reading "no steps" as "nothing to do" would print a sheet with no legend and
+        // no word about why — exactly what the fallback exists to prevent.
+        var blocked = LegendUpdatePlan.Build(
+            Legend(),
+            DefaultName,
+            host: LegendTemplateChoice.Decide(null, LegendHostAvailability.None));
+
+        Assert.True(blocked.BlockedByHost);
+        Assert.Empty(blocked.Steps);
+        Assert.False(blocked.IsEmpty);
+
+        // The genuinely-nothing-to-do plan still reports empty.
+        var legend = Legend();
+        var unchanged = LegendUpdatePlan.Build(
+            legend,
+            DefaultName,
+            new[] { FirstId },
+            new[] { Existing(FirstId, DefaultName, ContentOf(legend)) });
+
+        Assert.True(unchanged.IsEmpty);
+        Assert.False(unchanged.BlockedByHost);
     }
 
     [Fact]
