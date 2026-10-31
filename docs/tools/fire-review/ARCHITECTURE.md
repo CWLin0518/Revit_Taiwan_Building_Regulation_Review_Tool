@@ -73,6 +73,7 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `LegendContent` | `LegendContent.cs` | 一份圖例「說了什麼」：印出的行＋色塊，兩邊同樣正規化，供重跑比對 |
 | `LegendUpdatePlan`、`LegendUpdateStep`、`ExistingLegendView` | `LegendUpdatePlan.cs` | 重跑時的 Create／Update／Unchanged／Remove 步驟、需人工處理項與「工作包記得但已不存在」的 UniqueId（P4-T03） |
 | `SheetTitleBlockChoice`、`SheetTitleBlockResolution`、`SheetTitleBlockOption` | `SheetTitleBlockChoice.cs` | 圖紙要用哪一個圖框（設定指定／由專案決定／專案沒有圖框），以及每一種 fallback 的明確警告（P4-T04） |
+| `SheetAssemblyPlan`、`SheetChange`、`SheetStep`、`ViewportStep`、`ExistingSheet`、`ExistingViewport` | `SheetAssemblyPlan.cs` | 重跑時圖紙本身（Create／Update／不變）與每個視埠（Create／Update／不變／刪除）的步驟、需人工處理項、`ForgottenSheetUniqueId`、`BlockedByLayout`，以及帶著「別人的視埠擋到路」的 `Layout`（P4-T04） |
 | `ReviewMarkupColors` | `../Reviews/ReviewMarkupColors.cs` | 檢討視圖唯一會自己上的顏色（未符合＝`#FF0000`）；Revit 標示器與圖例共用同一個值 |
 | `ReviewRunStateText` | `../Reviews/ReviewReadableText.cs` | 執行狀態的中文（執行中／已完成／已取消／執行失敗），SPEC §12.2 要印在圖上 |
 | `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴 |
@@ -253,15 +254,61 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   哪些 id（含該忘掉的 `ForgottenUniqueIds`），只能累加的工作包會永遠帶著每一次取消執行留下的圖例。
   因此它允許傳空（忘掉被刪掉的圖例正是用途之一），而 `WithSheet` 與 `WithDraftingView` 一樣要求有 id。
 
+#### 6.2.4 圖紙與視埠的重跑計畫（P4-T04）
+
+`SheetAssemblyPlan` 是 `LegendUpdatePlan` 的對應物：純資料，輸入是排好的 `SheetLayout`、圖框決定、
+工作包記得的 `SheetUniqueId` 與 Adapter 讀回的既有圖紙，輸出是圖紙一個步驟＋每個視埠一個步驟，
+所以「什麼可以改寫、什麼可以刪」在沒有開 Revit 的情況下就能測（SPEC §12.4）。
+
+- **三種身分各管一件事，不互相代替**。`ReviewPackage.SheetUniqueId` 說「是哪一張」、受管理標記說
+  「是不是本工具的」（§6.2.3）、視埠靠「它顯示的那個視圖的 UniqueId」對上 slot。記錄指到的圖紙
+  **沒有標記時不改寫**，改建立一張新的並回報需人工處理——記錄可能是舊的（取消的執行），而那個 id 上
+  現在坐著的可能是別人的圖面。`SheetSlotRequest.Key` 是 slot 的身分，不往文件裡寫。
+- **以標記找到、而記錄指向別處（或空）時，改記這次找到的那一張**（`ForgottenSheetUniqueId`）。
+  不改記的話，下一次重跑又會去找第二張。「工作包記得但已不存在」不是警告（使用者刪掉圖紙是正常的，
+  重建就好）；「記得但不是本工具的」才有一句需人工處理。
+- **不問「使用者有沒有移動過」**。位置在 `SheetLayout.Arrange(manualRegions, mode)` 就已經決定了
+  （SPEC §12.3「若人工移動過 Viewport，更新時應保留位置，除非選擇『重新排版』」），所以這裡只比
+  「該在哪」與「現在在哪」：保留下來的人工位置自然比成**不變**，不需要再判斷一次。再判斷一次就是
+  第二種意見，而兩種意見不一致時使用者的位置會被改掉。
+- **只比中心點，不比框的大小**。視埠的框來自視圖的比例與裁剪，不是這一層設的；工具設的只有中心點
+  （`ViewportSlot.CenterXMm`／`CenterYMm`）。比大小會讓每次重跑都在「更新」一個其實沒變的視埠。
+  容差用 `SheetRegion.TouchToleranceMm`。
+- **只刪自己的視埠**。別人加在同一張圖紙上的視埠完全不動；擋到本次 slot 時以
+  `SheetLayoutIssue.ForeignViewportOverlap` 回報，**是警告不是阻擋**：工具不會移動也不會刪除它，
+  阻擋等於讓唯一的出路穿過別人的圖面，而且「重新排版」也清不掉（自動排版看不到它）。
+  `SheetLayout.Inspect` 只看得到本次自己的 slot，所以這一項只能在這裡算，算完經
+  `WithReportedIssues` 併回 `SheetAssemblyPlan.Layout`——預覽與圖紙建立讀同一份問題清單。
+- **既有視埠即使沒有標記，只要顯示的是本次要放的視圖就沿用**。Revit 一個視圖只能放在一張圖紙上、
+  一張圖紙上一次，所以那就是本次非用不可的視埠，重建不可能。標記只管「可不可以刪」，不管
+  「可不可以用」。同理，兩個 slot 指到同一個視圖直接拒絕（`ArgumentException`）而不是排出一個
+  做到一半才失敗的計畫。
+- **既有圖紙的名稱、圖號、圖框都不改寫**。名稱與圖號只在建立那一刻用（`ReviewOutputNaming.Sheet`／
+  `SheetNumber`，各自過 `MakeUnique`——名稱可以重複、圖號 Revit 不接受重複，所以兩個判斷式分開傳）。
+  圖框也是建立那一刻的事：換掉使用者可能已經出圖的圖紙的圖框不算「更新受管理內容」，所以設定指定的
+  圖框與既有圖紙不同（含既有圖紙沒有圖框）時回報需人工處理，不動手。圖框由專案決定或專案沒有圖框時
+  無從比較，不回報。
+- **圖紙列的「更新」由視埠步驟推導**。圖紙本身不被改寫，所以 SPEC §12.3 的「更新受管理內容」在圖紙列
+  上的意思就是「這張圖紙上有東西要變」。推導出來的「不變」才可信，使用者看到不變就真的什麼都不會動。
+  圖紙永遠不會有 `Remove`：工具不刪圖紙（那可能是已經發出去的圖面），`SheetStep` 直接拒收。
+- **排版有阻擋問題時整個計畫不出步驟**（`BlockedByLayout`），理由不重複抄一遍——它們連著處理建議留在
+  `Layout` 的問題清單裡，那才是使用者能動手的地方。`IsEmpty` 因此排除 `BlockedByLayout`，也排除
+  「只有需人工處理項」的情形（P4-T03 A-3 的教訓：沒有步驟不得被讀成專案已經是對的）。
+  `SheetTitleBlockChoice.Warnings` 同樣不併進 `ManualActions`：呼叫端一定要兩份一起顯示。
+- **`SheetChange` 自己一個 enum**。`LegendChange`／`ColorSchemeChange`／`ApplyChangeKind` 已經是
+  「一個計畫一個 change enum＋自己的 `ChangeText`」的慣例；四個相同的字不值得把三個計畫的詞彙綁在一起。
+
 ### 6.3 待定
 
 - 摘要列的理由長度上限：目前不截斷，整句 `說明` 都進 `ReviewSummaryRow.Reason`（第79條之4 外牆那幾
   句有數百字）。斷行與截斷屬版面問題，P4-T04 做預覽與排版時一併決定，不在這裡先挑一個數字。
 - `ReviewSummary` 還沒有圖說專屬的 MCP 工具可讓代理讀到（原則 1）。`fire_review_get_results` 的
   每一列已補 `comparator`，但整份摘要（含註記、總狀態）要等 P4-T05 的 `fire_review_document_*`。
-- 圖紙與視埠的重跑計畫（`SheetAssemblyPlan`：圖紙本身與每個視埠的 Create／Update／Unchanged／Remove、
-  保留人工位置、別人加在同一張圖紙上的視埠怎麼處置）尚未實作，是 P4-T04 的下一步。
-  §6.2.3 已定案的只有受管理標記、圖框選擇與工作包的寫回方法。
+- Revit 端的圖紙組裝（`RevitSheetWriter`：建立／更新圖紙與視埠、量紙張尺寸與圖框保留區成對交給
+  `SheetLayoutTemplate.WithPaper`／`WithReserved`、讀回既有視埠的位置餵給 `SheetLayout.Arrange` 的
+  `manualRegions`、把受管理標記寫上圖紙）尚未實作，是 P4-T04 的下一步。
+  讀回位置時要注意：Adapter 若把**每一個**既有視埠的框都當成人工位置傳進 `Arrange`，自動排版從第二次
+  起就完全不會重新安排（SPEC §12.3 的「保留位置」會變成「永遠保留第一次的位置」）；要實測決定傳哪些。
 - 圖例的既有內容要由 Adapter 怎麼讀回來（`LegendContent.Of` 的那幾行字與色塊從哪些 Revit 元素來）
   屬 Revit 端，P4-T04 定。兩邊對不起來的後果只是每次重跑都改寫一次（冪等，不會壞圖），
   但那也等於 Unchanged 永遠不出現，屆時要實測確認。

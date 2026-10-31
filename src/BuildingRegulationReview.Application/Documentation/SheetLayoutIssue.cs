@@ -112,6 +112,27 @@ public sealed class SheetLayoutIssue
             "請在排版預覽中移動其中一個視埠，或選「重新排版」讓工具重新安排位置。");
     }
 
+    /// <summary>
+    /// One of this run's viewports covers a viewport somebody else put on the same sheet
+    /// (spec 12.4「互相重疊」). Only <see cref="SheetAssemblyPlan"/> can see this: the layout knows
+    /// its own slots and nothing about what is already on the paper.
+    /// </summary>
+    internal static SheetLayoutIssue ForeignViewportOverlap(ViewportSlot slot, string viewName, SheetRegion shared) => new SheetLayoutIssue(
+        SheetLayoutIssueKind.Overlap,
+        // A warning, where the tool's own overlap blocks: this viewport is not the tool's to move
+        // or delete (spec 12.3「既有 Sheet 預設更新受管理內容」), so blocking would leave the only
+        // way forward running through somebody else's drawing — and 「重新排版」 would not clear it
+        // either, because the automatic layout never sees it. What the user can do is in the remedy.
+        SheetLayoutIssueSeverity.Warning,
+        new[] { slot.Key },
+        string.Format(
+            CultureInfo.InvariantCulture,
+            "「{0}」與圖紙上既有的視埠「{1}」重疊（重疊範圍 {2}）；那個視埠不是本工具放的，不會被移動或刪除。",
+            slot.Label,
+            viewName,
+            shared.Describe()),
+        "請在排版預覽中移動本工具的視埠，或自行在 Revit 中處理圖紙上既有的那個視埠。");
+
     internal static SheetLayoutIssue OutsidePaper(ViewportSlot slot, SheetLayoutTemplate template) => new SheetLayoutIssue(
         SheetLayoutIssueKind.OutsidePaper,
         SheetLayoutIssueSeverity.Blocking,

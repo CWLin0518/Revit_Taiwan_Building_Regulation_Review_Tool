@@ -120,6 +120,7 @@
 | 圖說內容模型 | `Application/Documentation/ReviewSummaryRow`、`ReviewSummary`、`ReviewLegendModel`、`ReviewLegend`、`DocumentationSettings` | 摘要列（拒收不可追溯文字）、由 `ReviewTable` 建出的區劃檢討摘要與圖紙註記、四區圖例與所需紙張估算、由摘要與標示計畫填出圖例內容（Type 彙總、顏色說明、規則版本與執行狀態）、樣板設定 |
 | 圖紙的圖框選擇 | `Application/Documentation/SheetTitleBlockChoice`、`SheetTitleBlockOption` | 設定指定的圖框找不到／只差大小寫／有數個同名／專案完全沒有圖框，四種情形各有明確警告且不悄悄替換；不阻擋圖紙建立。紙張尺寸與圖框保留區不在這裡，要成對交給 `SheetLayoutTemplate.WithPaper`／`WithReserved` |
 | 圖例視圖的樣板與重跑更新 | `Application/Documentation/LegendTemplateChoice`、`LegendContent`、`LegendUpdatePlan` | 指名的 View Template 找不到就退用預設並明確警告、專案沒有圖例視圖時退用繪圖視圖、重跑靠 UniqueId 找既有圖例並比對內容輸出 Create／Update／Unchanged／Remove（別的圖紙上的多餘圖例改回報不刪） |
+| 圖紙與視埠的重跑更新 | `Application/Documentation/SheetAssemblyPlan`、`SheetStep`、`ViewportStep`、`ExistingSheet`、`ExistingViewport` | 重跑不新增重複圖紙：工作包記錄說「是哪一張」、受管理標記說「是不是本工具的」，沒有標記就不改寫而另建並回報；視埠靠「它顯示的視圖 UniqueId」對上 slot，位置由 `SheetLayout.Arrange` 決定（保留人工位置），只刪自己的視埠、別人的視埠擋到路時回報不動 |
 | 檢討套件 | `Domain/ReviewPackages/ReviewPackage`、`IReviewPackageRepository` | 來源視圖與衍生視圖的關聯、狀態 |
 | 工具產生元素的標記與命名 | `Revit/WriteBack/ManagedElementMark`、`ReviewOutputNaming` | 重跑時找回自己建立的元素，不碰使用者的 |
 | 結果型別與錯誤 | `Domain/Common/Result`、`Error`、`Diagnostics/ReviewErrorCode`、`ReviewLog` | 預期內失敗、錯誤碼、日誌 |
