@@ -189,4 +189,136 @@ public class ReviewLegendModelTests
         Assert.True(layout.CanBePlaced, layout.Summary);
         Assert.Empty(layout.Issues);
     }
+
+    // ---- 行寬與理由長度 (ARCHITECTURE §6.2.12) --------------------------------------------------
+
+    /// <summary>A legend holding one 第79條之4-shaped reason: one sentence of several hundred 全形 characters.</summary>
+    private static ReviewLegendModel WithLongReason() => Legend(new LegendBlock(
+        LegendBlockKind.ZoneAreaSummary,
+        new[]
+        {
+            new LegendRow(
+                "甲區",
+                string.Concat(Enumerable.Range(0, 50).Select(index => "外牆開口未符合防火時效要求" + (index % 10))))
+        }));
+
+    [Fact]
+    public void OneVeryLongReasonNoLongerDecidesHowWideTheWholeLegendIs()
+    {
+        var legend = WithLongReason();
+
+        var unlimited = legend.Draw(2.5);
+        var limited = legend.Draw(2.5, maxWidthMm: 200);
+
+        // Before the limit, the widest reason was the width of the sheet's whole legend column —
+        // here several times an A1 sheet.
+        Assert.True(unlimited.WidthMm > 800, unlimited.ToString());
+        Assert.True(limited.WidthMm <= 200, limited.ToString());
+
+        // Taller instead of wider, and nothing left off: the reason is still all there, line by line.
+        Assert.True(limited.Lines.Count > unlimited.Lines.Count);
+        Assert.Equal(
+            string.Concat(unlimited.Lines.Select(line => line.Text)),
+            string.Concat(limited.Lines.Select(line => line.Text)));
+    }
+
+    [Fact]
+    public void ACappedRowPrintsTheLinesItWasAllowedAndSaysWhereTheRestWent()
+    {
+        var legend = WithLongReason();
+
+        var drawing = legend.Draw(2.5, maxWidthMm: 200, maxRowLines: 3);
+
+        var summary = drawing.Lines
+            .SkipWhile(line => line.IsTitle)
+            .TakeWhile(line => !line.IsTitle)
+            .ToList();
+
+        Assert.Equal(3, summary.Count);
+        Assert.EndsWith(LegendTextMetrics.Continuation, summary[2].Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ABlockTitleIsNeverCapped()
+    {
+        var legend = WithLongReason();
+
+        var drawing = legend.Draw(2.5, maxWidthMm: 200, maxRowLines: 1);
+
+        // Every one of the four blocks still names itself, whatever the cap on its rows.
+        Assert.Equal(4, drawing.Lines.Count(line => line.IsTitle));
+        Assert.DoesNotContain(
+            drawing.Lines.Where(line => line.IsTitle),
+            line => line.Text.EndsWith(LegendTextMetrics.Continuation, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void TheSwatchStaysOnTheFirstLineOfAWrappedRow()
+    {
+        var legend = Legend(new LegendBlock(
+            LegendBlockKind.ColorKey,
+            new[]
+            {
+                new LegendRow(
+                    "未符合區劃",
+                    string.Concat(Enumerable.Range(0, 20).Select(index => "紅色填滿區域" + (index % 10))),
+                    ZoneColor.FromHex("#FF0000"))
+            }));
+
+        var lines = legend.Draw(2.5, maxWidthMm: 120).Lines;
+        var wrapped = lines
+            .SkipWhile(line => !string.Equals(line.Text, LegendBlockKindText.Title(LegendBlockKind.ColorKey), StringComparison.Ordinal))
+            .Skip(1)
+            .TakeWhile(line => !line.IsTitle)
+            .ToList();
+
+        // The swatch belongs to the row, so it goes on the first of the row's lines and nowhere else:
+        // repeating it down a wrapped reason would claim several results where there is one.
+        Assert.True(wrapped.Count > 1);
+        Assert.Single(lines, line => line.Color.HasValue);
+        Assert.True(wrapped[0].Color.HasValue);
+    }
+
+    [Fact]
+    public void TheSettingsOverloadDrawsWhatTheSettingsAskFor()
+    {
+        var legend = WithLongReason();
+        var settings = DocumentationSettings.Default.WithLegendMaxWidth(200).WithMaxRowLines(2);
+
+        var drawing = legend.Draw(settings);
+
+        Assert.Equal(settings.TextHeightMm, drawing.TextHeightMm);
+        Assert.True(drawing.WidthMm <= 200, drawing.ToString());
+        Assert.Equal(drawing.WidthMm, legend.SlotRequest("legend", settings).MinWidthMm, 6);
+        Assert.Equal(drawing.HeightMm, legend.SlotRequest("legend", settings).MinHeightMm, 6);
+    }
+
+    [Fact]
+    public void AWidthLimitThatIsNotAWidthIsRefused()
+    {
+        var legend = Legend();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => legend.Draw(2.5, maxWidthMm: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => legend.Draw(2.5, maxWidthMm: double.NaN));
+        Assert.Throws<ArgumentOutOfRangeException>(() => legend.Draw(2.5, maxRowLines: -1));
+    }
+
+    [Fact]
+    public void TheDrawnLinesAreWhatARerunComparesAgainst()
+    {
+        var legend = WithLongReason();
+        var drawing = legend.Draw(2.5, maxWidthMm: 200);
+
+        // What the adapter draws it also reads back, so the comparison has to be made against the
+        // wrapped lines; against the rows as they stand, every re-run would rewrite the same legend.
+        var plan = LegendUpdatePlan.Build(
+            legend,
+            "防火檢討圖例",
+            new[] { "legend-1" },
+            new[] { new ExistingLegendView("legend-1", "防火檢討圖例", drawing.Content) },
+            drawing: drawing);
+
+        Assert.Single(plan.Steps);
+        Assert.Equal(LegendChange.Unchanged, plan.Steps[0].Change);
+    }
 }

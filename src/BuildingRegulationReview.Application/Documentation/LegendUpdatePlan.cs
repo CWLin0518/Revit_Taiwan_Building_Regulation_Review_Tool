@@ -329,18 +329,30 @@ public sealed class LegendUpdatePlan
     /// Where a new legend would go and which template it gets
     /// (<see cref="LegendTemplateChoice"/>). Left out, a Legend view is assumed — the normal case.
     /// </param>
+    /// <param name="drawing">
+    /// The legend as it will be drawn (<see cref="ReviewLegendModel.Draw(DocumentationSettings)"/>),
+    /// when the caller has it. Left out, the comparison is made against the rows as they stand.
+    /// </param>
+    /// <remarks>
+    /// <paramref name="drawing"/> matters as soon as a line is wide enough to be broken: the adapter
+    /// draws the drawing's lines and reads those same lines back, so comparing the read-back against
+    /// the unwrapped rows would come out different every time and re-write a legend that already
+    /// said the right thing (<see cref="LegendTextMetrics"/>). Every caller that is about to draw
+    /// passes it; the ones that only want to know whether a legend is missing need not.
+    /// </remarks>
     public static LegendUpdatePlan Build(
         ReviewLegendModel legend,
         string defaultName,
         IEnumerable<string>? rememberedUniqueIds = null,
         IEnumerable<ExistingLegendView>? existing = null,
         Func<string, bool>? isNameTaken = null,
-        LegendTemplateChoice? host = null)
+        LegendTemplateChoice? host = null,
+        LegendDrawing? drawing = null)
     {
         if (legend is null) throw new ArgumentNullException(nameof(legend));
         if (string.IsNullOrWhiteSpace(defaultName)) throw new ArgumentException("A legend needs a default name to be created with.", nameof(defaultName));
 
-        var wanted = LegendContent.From(legend);
+        var wanted = drawing is null ? LegendContent.From(legend) : drawing.Content;
         var manual = new List<ManualAction>();
         var steps = new List<LegendUpdateStep>();
 

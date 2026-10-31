@@ -161,24 +161,12 @@ public sealed class LegendBlock
 /// </remarks>
 public sealed class ReviewLegendModel
 {
-    /// <summary>
-    /// How wide one full-width character is, as a multiple of the text height. A 全形 Chinese glyph
-    /// is very nearly square, which is what makes this estimate usable at all.
-    /// </summary>
-    private const double FullWidthFactor = 1.0;
-
-    /// <summary>A half-width character — digits, Latin letters, the ASCII punctuation in a UniqueId.</summary>
-    private const double HalfWidthFactor = 0.55;
-
     private const double LineHeightFactor = 1.6;
     private const double PaddingFactor = 1.2;
     private const double BlockGapFactor = 1.6;
 
     /// <summary>The colour swatch's side, as a multiple of the text height.</summary>
     private const double SwatchFactor = 2.2;
-
-    /// <summary>The first 全形 code point: everything at or above this is counted full width.</summary>
-    private const char FullWidthStart = '⺀';
 
     public ReviewLegendModel(IEnumerable<LegendBlock>? blocks)
     {
@@ -209,10 +197,40 @@ public sealed class ReviewLegendModel
     /// <param name="key">The slot's stable key, so a later run updates this legend's viewport.</param>
     /// <param name="textHeightMm">The printed text height — <c>DocumentationSettings.TextHeightMm</c>.</param>
     /// <param name="isOptional">Whether the sheet is still worth issuing without it.</param>
-    public SheetSlotRequest SlotRequest(string key, double textHeightMm, bool isOptional = false)
+    /// <param name="maxWidthMm">The widest the legend may be; see <see cref="Draw(double, double?, int)"/>.</param>
+    /// <param name="maxRowLines">How many lines one row may print; see <see cref="Draw(double, double?, int)"/>.</param>
+    public SheetSlotRequest SlotRequest(
+        string key,
+        double textHeightMm,
+        bool isOptional = false,
+        double? maxWidthMm = null,
+        int maxRowLines = 0)
     {
-        var drawing = Draw(textHeightMm);
+        var drawing = Draw(textHeightMm, maxWidthMm, maxRowLines);
         return new SheetSlotRequest(key, SheetSlotKind.Legend, LegendLabel, drawing.WidthMm, drawing.HeightMm, isOptional);
+    }
+
+    /// <summary>
+    /// How much paper the legend needs under these settings — the overload every caller that has a
+    /// <see cref="DocumentationSettings"/> uses, so the width the slot reserves and the width the
+    /// legend is drawn to come from one reading of them.
+    /// </summary>
+    public SheetSlotRequest SlotRequest(string key, DocumentationSettings settings, bool isOptional = false)
+    {
+        if (settings is null) throw new ArgumentNullException(nameof(settings));
+
+        return SlotRequest(key, settings.TextHeightMm, isOptional, settings.LegendWidthLimitMm, settings.MaxRowLines);
+    }
+
+    /// <summary>
+    /// The legend laid out under these settings — the overload every caller that has a
+    /// <see cref="DocumentationSettings"/> uses.
+    /// </summary>
+    public LegendDrawing Draw(DocumentationSettings settings)
+    {
+        if (settings is null) throw new ArgumentNullException(nameof(settings));
+
+        return Draw(settings.TextHeightMm, settings.LegendWidthLimitMm, settings.MaxRowLines);
     }
 
     /// <summary>
@@ -221,17 +239,41 @@ public sealed class ReviewLegendModel
     /// (<see cref="LegendDrawing"/>).
     /// </summary>
     /// <param name="textHeightMm">The printed text height — <c>DocumentationSettings.TextHeightMm</c>.</param>
+    /// <param name="maxWidthMm">
+    /// The widest the whole legend may be on the paper, padding and swatch column included —
+    /// <c>DocumentationSettings.LegendWidthLimitMm</c>. Lines wider than what is left for text are
+    /// broken onto as many lines as they need (<see cref="LegendTextMetrics.Wrap"/>), so the legend
+    /// grows taller instead of wider. Null means no limit, which is what a caller that only wants to
+    /// read the lines gets.
+    /// </param>
+    /// <param name="maxRowLines">
+    /// How many lines one row may print, with the rest replaced by
+    /// <see cref="LegendTextMetrics.Continuation"/> — <c>DocumentationSettings.MaxRowLines</c>. Zero,
+    /// the default, prints every line: nothing is left off a drawing unless the user asked for a
+    /// short one. A block's title and an empty block's notice are never capped.
+    /// </param>
     /// <remarks>
     /// A line here is one <em>printed</em> line, so a row whose text carries an embedded newline
     /// becomes as many lines as it prints. That is the unit <see cref="LegendContent"/> compares
     /// (ARCHITECTURE §6.2.2), and it is also the unit the paper has to be reserved in: a manual
     /// override reason is typed into a multi-line box (<c>FireReviewOverrideDialog</c>), and a legend
     /// sized for one line would print three and overflow its viewport with nothing to report it.
+    /// <para>
+    /// Wrapping is part of the content for the same reason. The lines this returns are the lines the
+    /// adapter draws and therefore the lines it reads back, so what a re-run compares against has to
+    /// be <see cref="LegendDrawing.Content"/> rather than the unwrapped rows
+    /// (<see cref="LegendUpdatePlan.Build"/>'s <c>drawing</c>) — otherwise every re-run would rewrite
+    /// a legend that already said the right thing.
+    /// </para>
     /// </remarks>
-    public LegendDrawing Draw(double textHeightMm)
+    public LegendDrawing Draw(double textHeightMm, double? maxWidthMm = null, int maxRowLines = 0)
     {
         if (textHeightMm <= 0 || double.IsNaN(textHeightMm) || double.IsInfinity(textHeightMm))
             throw new ArgumentOutOfRangeException(nameof(textHeightMm), "A text height must be a positive, finite number.");
+        if (maxWidthMm is double limit && (limit <= 0 || double.IsNaN(limit) || double.IsInfinity(limit)))
+            throw new ArgumentOutOfRangeException(nameof(maxWidthMm), "A width limit must be a positive, finite number; leave it out for none.");
+        if (maxRowLines < 0)
+            throw new ArgumentOutOfRangeException(nameof(maxRowLines), "A row prints at least one line; zero means no limit.");
 
         var padding = textHeightMm * PaddingFactor;
         var lineHeight = textHeightMm * LineHeightFactor;
@@ -241,13 +283,20 @@ public sealed class ReviewLegendModel
         // but text starts its lines at the padding, not at an empty gutter.
         var swatchColumn = Blocks.Any(block => block.HasSwatches) ? swatchWidth + padding : 0;
 
+        // What is left for text once the padding and the swatch column have had their share. A limit
+        // that leaves nothing at all is held to LegendTextMetrics.MinLineEms, so the legend comes out
+        // wider than asked for and says so through its slot rather than printing one glyph a line.
+        var maxEms = maxWidthMm.HasValue
+            ? (maxWidthMm.Value - (padding * 2) - swatchColumn) / textHeightMm
+            : 0;
+
         // Laid out once, then measured and placed from the same list, so the size and the geometry
         // cannot be derived from two different readings of the same blocks.
-        var blockLines = Blocks.Select(Lay).ToList();
+        var blockLines = Blocks.Select(block => Lay(block, maxEms, maxRowLines)).ToList();
 
         var widest = blockLines
             .SelectMany(lines => lines)
-            .Select(line => EmWidth(line.Text))
+            .Select(line => LegendTextMetrics.EmWidth(line.Text))
             .DefaultIfEmpty(0)
             .Max();
 
@@ -304,21 +353,30 @@ public sealed class ReviewLegendModel
     /// down a wrapped reason would claim several results where there is one. A row that prints
     /// nothing at all still contributes one (empty) line, so its swatch is not silently dropped —
     /// <see cref="LegendContent"/> drops the blank line from both sides and keeps the swatch on both.
+    /// <para>
+    /// The cap is applied to the row, not to each of its own lines: a reason typed into a multi-line
+    /// box is one reason however the person broke it, so three lines means three lines of it and one
+    /// marker, not three lines of each paragraph.
+    /// </para>
     /// </remarks>
-    private static List<(string Text, bool IsTitle, ZoneColor? Color)> Lay(LegendBlock block)
+    private static List<(string Text, bool IsTitle, ZoneColor? Color)> Lay(LegendBlock block, double maxEms, int maxRowLines)
     {
-        var lines = new List<(string Text, bool IsTitle, ZoneColor? Color)> { (block.Title, true, null) };
+        var lines = new List<(string Text, bool IsTitle, ZoneColor? Color)>();
+
+        // A title and an empty block's notice are wrapped but never capped: they are what names the
+        // block, and a block that could not say what it is would read as a block nobody looked at.
+        foreach (var piece in Wrap(block.Title, maxEms)) lines.Add((piece, true, null));
 
         if (block.IsEmpty)
         {
-            lines.Add((block.EmptyText, false, null));
+            foreach (var piece in Wrap(block.EmptyText, maxEms)) lines.Add((piece, false, null));
             return lines;
         }
 
         foreach (var row in block.Rows)
         {
-            var printed = Break(row.Text);
-            if (printed.Count == 0) printed.Add(string.Empty);
+            var printed = LegendTextMetrics.Cap(Wrap(row.Text, maxEms), maxEms, maxRowLines);
+            if (printed.Count == 0) printed = new[] { string.Empty };
 
             for (var index = 0; index < printed.Count; index++)
                 lines.Add((printed[index], false, index == 0 ? row.Color : null));
@@ -328,25 +386,17 @@ public sealed class ReviewLegendModel
     }
 
     /// <summary>
-    /// A row's text as the lines it prints, normalised exactly as <see cref="LegendContent.Of"/>
-    /// normalises both sides of the comparison — broken at either line-break character, trimmed,
-    /// blank pieces dropped.
+    /// One row's or title's text as the lines it prints: broken at either line-break character,
+    /// trimmed and with blank pieces dropped exactly as <see cref="LegendContent.Of"/> normalises
+    /// both sides of the comparison, then each piece broken again to the width the paper allows.
     /// </summary>
-    private static List<string> Break(string? text) => (text ?? string.Empty)
+    private static List<string> Wrap(string? text, double maxEms) => (text ?? string.Empty)
         .Split('\r', '\n')
-        .Select(line => line.Trim())
-        .Where(line => line.Length > 0)
+        .SelectMany(line => LegendTextMetrics.Wrap(line, maxEms))
         .ToList();
 
     /// <summary>What the layout preview calls the legend.</summary>
     public const string LegendLabel = "防火檢討圖例";
-
-    /// <summary>
-    /// The width of a line in ems, counting a 全形 glyph as one and a half-width one as rather less.
-    /// Mixing the two is the normal case here: 「甲區：1,480.00 ㎡ ≦ 1,500.00 ㎡」.
-    /// </summary>
-    private static double EmWidth(string text) => (text ?? string.Empty)
-        .Sum(c => c >= FullWidthStart ? FullWidthFactor : HalfWidthFactor);
 
     public override string ToString() => string.Format(
         CultureInfo.InvariantCulture,

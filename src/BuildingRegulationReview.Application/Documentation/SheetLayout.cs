@@ -230,8 +230,11 @@ public sealed class SheetLayout
 
         var gap = Math.Min(template.GapMm, content.WidthMm);
         var available = content.WidthMm - gap;
-        var planWidth = available * template.PlanWidthFraction;
-        var sideWidth = available - planWidth;
+
+        // The side column's width is the template's own answer, so the legend can be sized against
+        // the column it will be given before anything is laid out (SheetLayoutTemplate.SideColumnWidthMm).
+        var sideWidth = template.SideColumnWidthMm;
+        var planWidth = available - sideWidth;
 
         return (
             new SheetRegion(content.LeftMm, content.BottomMm, planWidth, content.HeightMm),

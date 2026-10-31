@@ -212,4 +212,85 @@ public class DocumentationSettingsTests
         Assert.Equal(DocumentationSettings.Default.TextHeightMm, settings.TextHeightMm);
         Assert.Contains("A-FR", settings.ToString());
     }
+
+    // ---- 圖例寬度與每列行數 (ARCHITECTURE §6.2.12) ---------------------------------------------
+
+    [Fact]
+    public void TheLegendTakesTheColumnTheTemplateLeavesForItUntilAWidthIsAskedFor()
+    {
+        var settings = DocumentationSettings.Default;
+
+        Assert.Null(settings.LegendMaxWidthMm);
+
+        // Not a number of its own: the column the plan does not use, so A3 narrows the legend from
+        // the same setting.
+        Assert.Equal(settings.Layout.SideColumnWidthMm, settings.LegendWidthLimitMm, 6);
+        Assert.True(settings.LegendWidthLimitMm > 0);
+
+        var narrow = settings.WithLayout(settings.Layout.WithPaper(420, 297));
+        Assert.True(narrow.LegendWidthLimitMm < settings.LegendWidthLimitMm);
+    }
+
+    [Fact]
+    public void AWidthThatWasAskedForIsTheWidthUsed()
+    {
+        var settings = DocumentationSettings.Default.WithLegendMaxWidth(150);
+
+        Assert.Equal(150, settings.LegendMaxWidthMm);
+        Assert.Equal(150, settings.LegendWidthLimitMm);
+        Assert.Contains("150", settings.ToString());
+
+        Assert.Null(settings.WithLegendMaxWidth(null).LegendMaxWidthMm);
+    }
+
+    [Fact]
+    public void AWidthNoLegendCouldBeReadAtIsRefused()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => DocumentationSettings.Default.WithLegendMaxWidth(10));
+        Assert.Throws<ArgumentOutOfRangeException>(() => DocumentationSettings.Default.WithLegendMaxWidth(5000));
+        Assert.Throws<ArgumentOutOfRangeException>(() => DocumentationSettings.Default.WithLegendMaxWidth(double.NaN));
+    }
+
+    [Fact]
+    public void EveryLineOfEveryReasonIsPrintedUntilTheUserAsksForAShortSheet()
+    {
+        // A drawing read years later by somebody who cannot re-run the review has only what is
+        // printed on it, so nothing is cut by default (spec 12.1).
+        Assert.Equal(0, DocumentationSettings.Default.MaxRowLines);
+        Assert.Contains("不限行數", DocumentationSettings.Default.ToString());
+
+        var capped = DocumentationSettings.Default.WithMaxRowLines(3);
+        Assert.Equal(3, capped.MaxRowLines);
+        Assert.Contains("3 行", capped.ToString());
+    }
+
+    [Fact]
+    public void ARowLimitThatIsNoLimitAtAllIsRefused()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => DocumentationSettings.Default.WithMaxRowLines(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => DocumentationSettings.Default.WithMaxRowLines(21));
+    }
+
+    [Fact]
+    public void ChangingOneOfTheTwoNewSettingsKeepsEveryOtherOne()
+    {
+        var settings = DocumentationSettings.Default
+            .WithLegendMaxWidth(180)
+            .WithMaxRowLines(4)
+            .WithSheetNumberPrefix("A-FR")
+            .WithTextHeight(3)
+            .WithTitleBlock("A1 公制")
+            .WithLegendTemplate("圖例樣板")
+            .WithAreaDecimals(1)
+            .WithSingleLineDiagram(false);
+
+        Assert.Equal(180, settings.LegendMaxWidthMm);
+        Assert.Equal(4, settings.MaxRowLines);
+        Assert.Equal("A-FR", settings.SheetNumberPrefix);
+        Assert.Equal(3, settings.TextHeightMm);
+        Assert.Equal("A1 公制", settings.TitleBlockTypeName);
+        Assert.Equal("圖例樣板", settings.LegendTemplateName);
+        Assert.Equal(1, settings.AreaDecimals);
+        Assert.False(settings.IncludeSingleLineDiagram);
+    }
 }

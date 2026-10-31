@@ -63,13 +63,14 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | 類別 | 檔案 | 責任 |
 | --- | --- | --- |
 | `SheetRegion` | `SheetRegion.cs` | 圖紙上的矩形（公釐，原點在圖紙左下、Y 向上）；重疊、包含、交集、扣除邊緣帶 |
-| `SheetLayoutTemplate` | `SheetLayoutTemplate.cs` | 樣板設定：紙張、留白、間距、平面圖欄寬比例、圖框保留區、最小可讀尺寸；`ContentRegion`、`Resolve` |
+| `SheetLayoutTemplate` | `SheetLayoutTemplate.cs` | 樣板設定：紙張、留白、間距、平面圖欄寬比例、圖框保留區、最小可讀尺寸；`ContentRegion`、`SideColumnWidthMm`（非平面圖那一欄的寬度，`Arrange` 與圖例寬度上限共用同一個定義）、`Resolve` |
 | `SheetSlotRequest`、`ViewportSlot` | `ViewportSlot.cs` | 一個視埠要什麼（key、種類、最小尺寸、是否選填）與拿到哪塊紙（自動／人工位置） |
 | `SheetLayoutIssue` | `SheetLayoutIssue.cs` | SPEC §12.4 的可操作錯誤：重疊、超出邊界、壓到圖框、放不下、沒有可排版空間、不可放置、已在其他圖紙 |
 | `SheetLayout` | `SheetLayout.cs` | `Arrange`（排版）、`WithSlotMovedTo`（預覽拖曳）、`WithReportedIssues`（Revit 才知道的問題）、`CanBePlaced` |
 | `ReviewSummaryRow` | `ReviewSummaryRow.cs` | SPEC §12.1 的摘要列；非符合狀態一定要有理由，且拒收只寫「ok／符合」的不可追溯文字；過期標〔需更新〕、推定符號標在條文括號內 |
 | `ReviewSummary`、`ReviewSummarySection` | `ReviewSummary.cs` | SPEC §12.1 的區劃檢討摘要：由 `ReviewTable` 建出每個檢討項目的摘要列、總狀態、統計與圖紙註記（規則版本、檢討時間、過期、推定符號） |
 | `ReviewLegendModel`、`LegendBlock`、`LegendRow` | `ReviewLegendModel.cs` | SPEC §12.2 的四區圖例；`Draw` 排出逐行版面，`SlotRequest` 直接取它的尺寸餵給排版 |
+| `LegendTextMetrics` | `LegendTextMetrics.cs` | 一行字在紙上多寬（em）、超過寬度怎麼斷行（`Wrap`，不丟字、續行不縮排）、要截斷時截在哪（`Cap`，行尾 `…（詳見檢討表）`）。`EmWidth` 全域唯一一份（P4-T05，§6.2.12） |
 | `LegendDrawing`、`LegendLinePlacement` | `LegendDrawing.cs` | 圖例在紙上的逐行位置（公釐、以圖例自己的左下角為原點、Y 向上）與色塊矩形；`Content` 由畫出來的行回推 `LegendContent`，所以「要畫的」與「要比的」同一個來源（P4-T05） |
 | `ReviewLegend` | `ReviewLegend.cs` | 把摘要、檢討表的 Type 彙總、`ReviewMarkupPlan` 畫出來的紅色標示與區劃底色、規則版本／時間／執行狀態填進四個圖例區（P4-T03） |
 | `LegendTemplateChoice`、`LegendHostKind`、`LegendTemplateOption`、`LegendHostAvailability` | `LegendTemplateChoice.cs` | 圖例要放在哪種視圖（圖例視圖／退用繪圖視圖）、要套哪個 View Template，以及每一種 fallback 的明確警告（P4-T03） |
@@ -85,7 +86,7 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `RevitLegendWriter`、`LegendApplyResult` | `Revit/Documentation/RevitLegendWriter.cs` | Revit 端唯一會動到圖例視圖的地方：`Availability`／`Templates`／`Decide`（專案能用哪種視圖與哪些樣板）、`Read`（工作包自己的圖例現在說什麼、是否被放在別人的圖紙上）、`Apply`（**要求呼叫端已開好 Transaction**：複製圖例視圖或建繪圖視圖、套樣板、1:1、逐行畫文字與色塊、刪多餘的圖例），結果帶要放進圖紙 slot 的 `ElementId` 與工作包要記住的 UniqueId（P4-T05） |
 | `ReviewMarkupColors` | `../Reviews/ReviewMarkupColors.cs` | 檢討視圖唯一會自己上的顏色（未符合＝`#FF0000`）；Revit 標示器與圖例共用同一個值 |
 | `ReviewRunStateText` | `../Reviews/ReviewReadableText.cs` | 執行狀態的中文（執行中／已完成／已取消／執行失敗），SPEC §12.2 要印在圖上 |
-| `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴 |
+| `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴、圖例寬度上限（`LegendMaxWidthMm`，null＝由樣板側欄決定）、每列最多行數（`MaxRowLines`，0＝不限制） |
 | `DocumentationEligibility` | `DocumentationEligibility.cs` | SPEC §12.4 的過期防護：沒有已完成紀錄＝連預覽都不行、過期＝只能預覽、現行＝可以出圖；拒絕的理由用摘要自己的字（P4-T05） |
 | `ReviewSheetSlots` | `ReviewSheetSlots.cs` | 圖紙的三個 slot key（`plan`、`legend`、`diagram`）。會被寫進視埠的位置記錄，所以逐字固定（P4-T05） |
 | `FireReviewDocumentModel`、`FireReviewDocumentResult` | `src/BuildingRegulationReview/FireReview/FireReviewDocumentModel.cs` | 圖說的 use case（外掛專案，吃 `Document`、不碰 WPF）：`Read`（能不能出圖，不開交易）、`Produce`／`TryProduce`（外層 `TransactionGroup` 底下建圖例→量紙張→讀回圖紙→排版→組裝→回寫工作包，`dryRun` 整批復原）（P4-T05，§6.2.8） |
@@ -623,13 +624,49 @@ SPEC §12.3「建立前顯示視埠位置預覽與碰撞檢查」。視窗是共
   範圍，API 沒有說哪一條是圖框文字區；猜一條出來會對著不存在的圖框報警，所以那個工具維持原本「整張紙
   都能放」。兩個色塊以人工位置傳進 `Arrange`，預覽一打開就是它原本的左右配置。
 
+#### 6.2.12 圖例的行寬與理由長度（P4-T05）
+
+§6.3 從 P4-T04 拖到現在的「摘要列理由長度上限」。**答案是斷行，不是截斷**。
+
+改以前：`ReviewLegendModel.Draw` 的寬度就是最長那一行的寬度，所以第 79 條之 4 外牆那幾句數百字的
+`說明` 一來，圖例會要一個比 A1 還寬的視埠——一句話決定整張圖紙的版面。
+
+| 層 | 做什麼 |
+| --- | --- |
+| `LegendTextMetrics`（Application，新檔） | 一行有多寬（em）、超過寬度怎麼斷（`Wrap`）、要截斷時截在哪（`Cap`）。`EmWidth` 從 `ReviewLegendModel` 搬過來，全域只有這一份 |
+| `ReviewLegendModel.Draw(textHeightMm, maxWidthMm, maxRowLines)` | 斷行後才量寬度，所以 `WidthMm ≤ maxWidthMm`；另有吃 `DocumentationSettings` 的多載，`SlotRequest` 同樣 |
+| `SheetLayoutTemplate.SideColumnWidthMm`（新） | 圖例實際會拿到的欄寬。`SheetLayout.Arrange` 改用它來切欄，兩邊只有一個定義（原則 4） |
+| `DocumentationSettings` | `LegendMaxWidthMm`（`double?`，null＝由樣板的側欄寬度決定）、`MaxRowLines`（0＝不限行數）、唯讀的 `LegendWidthLimitMm` |
+| `LegendUpdatePlan.Build` 的新參數 `drawing` | 比對「既有圖例說的」要跟**畫出去的那幾行**比，不能跟未斷行的列比 |
+
+**幾個刻意的決定**
+
+- **預設不截斷（`MaxRowLines = 0`）**。`ReviewSummaryRow` 存在的理由就是「多年後重看圖說的人只有紙上
+  那些字」（SPEC §12.1）；把解釋未符合的那句話剪掉，剪掉的正好是圖說唯一要回答的東西。所以預設一個字
+  都不少，圖例改成變高而不是變寬；真的高到放不進視埠時由 `SheetLayoutIssue` 報出來（本來就會報）。
+  `MaxRowLines` 留給「寧願要一張短圖紙」的使用者，截掉時行尾寫
+  `…（詳見檢討表）`——說出剩下的在哪，而不是讓字自己斷掉。
+- **續行不縮排**。這不是美觀取捨：`LegendContent.Of` 會把讀回來的每一行左右都 trim，縮排會變成「畫出去
+  有、讀回來沒有」，於是每次重跑都改寫一個其實已經對的圖例。
+- **斷行屬於內容，不屬於畫圖**。Adapter 畫的是 `LegendDrawing.Lines`、讀回來的也是那幾行，所以
+  `LegendUpdatePlan.Build` 必須拿 `drawing.Content` 去比（新參數 `drawing`）。拿 `LegendContent.From(模型)`
+  去比就會「永遠不 Unchanged」。
+- **寬度上限預設來自樣板的側欄寬度**，不是寫死一個數字：換成 A3 的人不必再調一次。但那是**設定裡的
+  紙張**，不是量到的紙張——圖例在量圖框之前就要畫好（`Produce` 的順序），所以實際圖框是別的尺寸時，
+  圖例會照設定的寬度畫，放不進去再由排版報出來。
+- **寬度小到放不下字時，守住 `LegendTextMetrics.MinLineEms`（4 em）**。寧可圖例比要求的寬、由視埠報
+  問題，也不要一行一個字、圖例高到離譜。
+- **區塊標題與「本工作包沒有…」的空區塊提示會斷行但不會被截斷**。那是區塊的名字，說不出自己是什麼的
+  區塊會被讀成沒人看過（SPEC §18 第 5 點）。
+- **色塊留在該列的第一行**。一列就是一個結果，往下每一行都畫一塊會讓人以為有好幾個結果。
+- **半形連續字串的斷點會往回退**到空白或 `-_/\,;:.)]}=` 之後，整段都退不到就硬切；全形照字斷，中文本來
+  就是這樣排的。
+
 ### 6.3 待定
 
-- 摘要列的理由長度上限：目前不截斷，整句 `說明` 都進 `ReviewSummaryRow.Reason`（第79條之4 外牆那幾
-  句有數百字）。斷行與截斷屬版面問題，P4-T04 做完圖紙組裝仍未決定（排版只決定視埠的位置與大小，
-  不決定一行字怎麼斷）。P4-T05 的排版預覽視窗（§6.2.11）只畫視埠外框，不畫圖例內容的逐行文字，
-  所以還是看不到「一行字在紙上多長」；跟 `DocumentationSettings` 的欄位 UI 一起決定（文字高度是同一
-  件事的另一半），仍不在這裡先挑一個數字。
+- ~~摘要列的理由長度上限~~ **已定案**（2026-11-01，見 §6.2.12）：**斷行，不截斷**。寬度上限由
+  `DocumentationSettings.LegendWidthLimitMm`（預設＝樣板側欄寬度）決定，超過就斷行、圖例變高；
+  `MaxRowLines` 預設 0（不限行數），要截斷才設，截掉時行尾寫 `…（詳見檢討表）`。
 - ~~`ReviewSummary` 還沒有圖說專屬的 MCP 工具可讓代理讀到~~ **已做**（2026-11-01，見 §6.2.10）：
   `fire_review_document_check` 回傳整份摘要（總狀態、各檢討項目統計、規則版本、註記、需更新的理由）。
 - Revit 端的圖紙組裝（`RevitSheetWriter`、`RevitTitleBlockCatalog`）**已實作**（2026-10-31，見
@@ -656,7 +693,9 @@ SPEC §12.3「建立前顯示視埠位置預覽與碰撞檢查」。視窗是共
   `fire_review_document_check`、`_document_run`、`_document_get_output`。
 - ~~排版預覽視窗要把 `Article164LayoutPreviewWindow` 抽成共用（DESIGN.md §4.1 已標註）~~ **已做**
   （2026-11-01，見 §6.2.11）：共用視窗是 `SheetLayoutPreviewWindow`，舊的 164 專用視窗已刪除。
-- `DocumentationSettings` 的欄位 UI（文字高度、圖框、圖例樣板、圖號前綴、單線圖、面積小數位）尚未做，
-  面板與三個 MCP 工具一律用 `DocumentationSettings.Default`；做好之後 `fire_review_document_run` 也要
-  開對應參數（原則 1）。
+- `DocumentationSettings` 的欄位 UI（文字高度、圖框、圖例樣板、圖號前綴、單線圖、面積小數位，加上
+  §6.2.12 新增的圖例寬度上限與每列最多行數）尚未做，面板與三個 MCP 工具一律用
+  `DocumentationSettings.Default`；做好之後 `fire_review_document_run` 與 `_document_check` 也要開對應
+  參數（原則 1）。圖框與圖例樣板的候選清單要從模型讀（`RevitTitleBlockCatalog.Options`、
+  `RevitLegendWriter.Templates`／`Availability`，都已存在），而且要在 API context（經 `Post`）。
 

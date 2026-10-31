@@ -39,6 +39,23 @@ public sealed class DocumentationSettings
     /// <summary>The prefix of the sheet number, before the storey: <c>FR-3F</c>.</summary>
     public const string DefaultSheetNumberPrefix = "FR";
 
+    /// <summary>
+    /// How many lines one legend row prints by default: all of them. A long reason is broken onto as
+    /// many lines as it needs and none of it is left off (<see cref="LegendTextMetrics"/>).
+    /// </summary>
+    public const int DefaultMaxRowLines = 0;
+
+    /// <summary>The narrowest legend worth printing, and the floor on <see cref="LegendMaxWidthMm"/>.</summary>
+    public const double MinLegendWidthMm = 40;
+
+    private const double MaxLegendWidthMm = 2000;
+
+    /// <summary>
+    /// The most lines one row may be held to. Past this the setting is no longer a 版面 choice — a
+    /// row that prints twenty lines has already decided the sheet.
+    /// </summary>
+    private const int MaxRowLineLimit = 20;
+
     public DocumentationSettings(
         SheetLayoutTemplate? layout = null,
         double textHeightMm = DefaultTextHeightMm,
@@ -46,7 +63,9 @@ public sealed class DocumentationSettings
         string? titleBlockTypeName = null,
         string? legendTemplateName = null,
         bool includeSingleLineDiagram = true,
-        string? sheetNumberPrefix = null)
+        string? sheetNumberPrefix = null,
+        double? legendMaxWidthMm = null,
+        int maxRowLines = DefaultMaxRowLines)
     {
         if (textHeightMm < MinTextHeightMm || textHeightMm > MaxTextHeightMm || double.IsNaN(textHeightMm))
             throw new ArgumentOutOfRangeException(
@@ -61,6 +80,16 @@ public sealed class DocumentationSettings
         if (prefix is not null && prefix.Length == 0)
             throw new ArgumentException("A sheet number prefix cannot be blank; leave it out to use the default.", nameof(sheetNumberPrefix));
 
+        if (legendMaxWidthMm is double width &&
+            (double.IsNaN(width) || width < MinLegendWidthMm || width > MaxLegendWidthMm))
+            throw new ArgumentOutOfRangeException(
+                nameof(legendMaxWidthMm),
+                $"A legend is between {MinLegendWidthMm} and {MaxLegendWidthMm} mm wide; leave it out to take the column the title block template leaves for it.");
+        if (maxRowLines < 0 || maxRowLines > MaxRowLineLimit)
+            throw new ArgumentOutOfRangeException(
+                nameof(maxRowLines),
+                $"A row prints 1 to {MaxRowLineLimit} lines; 0 prints every line it has.");
+
         Layout = layout ?? SheetLayoutTemplate.Default;
         TextHeightMm = textHeightMm;
         AreaDecimals = areaDecimals;
@@ -68,6 +97,8 @@ public sealed class DocumentationSettings
         LegendTemplateName = Normalize(legendTemplateName);
         IncludeSingleLineDiagram = includeSingleLineDiagram;
         SheetNumberPrefix = prefix ?? DefaultSheetNumberPrefix;
+        LegendMaxWidthMm = legendMaxWidthMm;
+        MaxRowLines = maxRowLines;
     }
 
     /// <summary>The defaults: A1 landscape, 2.5 mm text, areas to two decimals, 單線圖 included.</summary>
@@ -100,37 +131,89 @@ public sealed class DocumentationSettings
 
     public string SheetNumberPrefix { get; }
 
+    /// <summary>
+    /// The widest the legend may be printed, in millimetres on the paper; null takes the column
+    /// <see cref="Layout"/> leaves beside the plan (<see cref="LegendWidthLimitMm"/>).
+    /// </summary>
+    public double? LegendMaxWidthMm { get; }
+
+    /// <summary>
+    /// How many lines one legend row prints, the rest replaced by
+    /// <see cref="LegendTextMetrics.Continuation"/>; 0 — the default — prints every line.
+    /// </summary>
+    /// <remarks>
+    /// Off by default because a drawing read years later by somebody who cannot re-run the review
+    /// has only what is printed on it (<see cref="ReviewSummaryRow"/>), and the 第79條之4 reasons
+    /// this would cut are the very sentences that explain a 未符合 verdict. It is here for a user who
+    /// would rather have a short sheet, and the marker says where the rest went.
+    /// </remarks>
+    public int MaxRowLines { get; }
+
+    /// <summary>
+    /// The width the legend is actually laid out to: <see cref="LegendMaxWidthMm"/> when one was
+    /// given, otherwise the column <see cref="Layout"/> leaves for everything that is not the plan.
+    /// </summary>
+    /// <remarks>
+    /// Taking the template's own column is what keeps the legend's width a layout decision rather
+    /// than a number in two places: a user who moves to A3 gets a narrower legend from the same
+    /// setting (<see cref="SheetLayoutTemplate.SideColumnWidthMm"/>). It is the declared paper, not
+    /// the measured one — the legend is drawn before the title block is measured — so a project whose
+    /// real title block is a different size gets a legend sized for the setting and a
+    /// <c>SheetLayoutIssue</c> if it then does not fit.
+    /// </remarks>
+    public double LegendWidthLimitMm =>
+        LegendMaxWidthMm ?? Math.Max(MinLegendWidthMm, Layout.SideColumnWidthMm);
+
     public DocumentationSettings WithLayout(SheetLayoutTemplate layout) => new DocumentationSettings(
         layout ?? throw new ArgumentNullException(nameof(layout)),
-        TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram, SheetNumberPrefix);
+        TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram,
+        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines);
 
     public DocumentationSettings WithTextHeight(double textHeightMm) => new DocumentationSettings(
-        Layout, textHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram, SheetNumberPrefix);
+        Layout, textHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram,
+        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines);
 
     public DocumentationSettings WithAreaDecimals(int areaDecimals) => new DocumentationSettings(
-        Layout, TextHeightMm, areaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram, SheetNumberPrefix);
+        Layout, TextHeightMm, areaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram,
+        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines);
 
     public DocumentationSettings WithTitleBlock(string? titleBlockTypeName) => new DocumentationSettings(
-        Layout, TextHeightMm, AreaDecimals, titleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram, SheetNumberPrefix);
+        Layout, TextHeightMm, AreaDecimals, titleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram,
+        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines);
 
     public DocumentationSettings WithLegendTemplate(string? legendTemplateName) => new DocumentationSettings(
-        Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, legendTemplateName, IncludeSingleLineDiagram, SheetNumberPrefix);
+        Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, legendTemplateName, IncludeSingleLineDiagram,
+        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines);
 
     public DocumentationSettings WithSingleLineDiagram(bool include) => new DocumentationSettings(
-        Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, include, SheetNumberPrefix);
+        Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, include,
+        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines);
 
     public DocumentationSettings WithSheetNumberPrefix(string? sheetNumberPrefix) => new DocumentationSettings(
-        Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram, sheetNumberPrefix);
+        Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram,
+        sheetNumberPrefix, LegendMaxWidthMm, MaxRowLines);
+
+    public DocumentationSettings WithLegendMaxWidth(double? legendMaxWidthMm) => new DocumentationSettings(
+        Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram,
+        SheetNumberPrefix, legendMaxWidthMm, MaxRowLines);
+
+    public DocumentationSettings WithMaxRowLines(int maxRowLines) => new DocumentationSettings(
+        Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram,
+        SheetNumberPrefix, LegendMaxWidthMm, maxRowLines);
 
     public override string ToString() => string.Format(
         CultureInfo.InvariantCulture,
-        "{0}；文字 {1:0.##} mm；面積 {2} 位小數；單線圖{3}；圖號前綴 {4}；圖框 {5}",
+        "{0}；文字 {1:0.##} mm；面積 {2} 位小數；單線圖{3}；圖號前綴 {4}；圖框 {5}；圖例寬 {6}；每列 {7}",
         Layout,
         TextHeightMm,
         AreaDecimals,
         IncludeSingleLineDiagram ? "放上圖紙" : "不放上圖紙",
         SheetNumberPrefix,
-        TitleBlockTypeName ?? "由專案決定");
+        TitleBlockTypeName ?? "由專案決定",
+        LegendMaxWidthMm is double width
+            ? width.ToString("0.##", CultureInfo.InvariantCulture) + " mm"
+            : "依圖框樣板（" + LegendWidthLimitMm.ToString("0.##", CultureInfo.InvariantCulture) + " mm）",
+        MaxRowLines == 0 ? "不限行數" : MaxRowLines.ToString(CultureInfo.InvariantCulture) + " 行");
 
     private static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value!.Trim();
 }

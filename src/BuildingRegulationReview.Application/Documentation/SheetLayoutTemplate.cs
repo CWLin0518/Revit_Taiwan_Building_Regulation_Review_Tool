@@ -141,6 +141,29 @@ public sealed class SheetLayoutTemplate
     }
 
     /// <summary>
+    /// How wide the column everything other than the plan stacks down is — what the legend has to
+    /// fit into when the sheet carries a plan as well (<see cref="SheetLayout.Arrange"/>).
+    /// </summary>
+    /// <remarks>
+    /// Here rather than worked out again by the caller, because <see cref="SheetLayout"/> splits the
+    /// content region by this very number: a legend sized against a column of its own invention is
+    /// the mismatch <see cref="LegendDrawing"/> exists to prevent (AGENT.md 原則 4). It is the widest
+    /// case — a sheet with no plan on it gives the legend the whole content region — so a legend held
+    /// to this always fits the column it is actually given.
+    /// </remarks>
+    public double SideColumnWidthMm
+    {
+        get
+        {
+            var content = ContentRegion;
+            if (content.IsEmpty) return 0;
+
+            var gap = Math.Min(GapMm, content.WidthMm);
+            return Math.Max(0, (content.WidthMm - gap) * (1 - PlanWidthFraction));
+        }
+    }
+
+    /// <summary>
     /// The request with the legibility floor applied: a slot asking for less than
     /// <see cref="MinSlotWidthMm"/> × <see cref="MinSlotHeightMm"/> still needs that much, and a
     /// slot asking for nothing at all needs it most of all.

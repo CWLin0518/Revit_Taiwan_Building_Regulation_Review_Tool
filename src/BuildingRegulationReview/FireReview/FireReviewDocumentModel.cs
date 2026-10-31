@@ -174,7 +174,7 @@ namespace BuildingRegulationReview.FireReview
             if (reading.StaleBlock != null) notes.Note(summary.StalenessNote);
 
             var legendModel = ReviewLegend.Build(summary, Zones(document, package, notes), Markup(scan, notes));
-            var drawing = legendModel.Draw(settings.TextHeightMm);
+            var drawing = legendModel.Draw(settings);
 
             var legendWriter = new RevitLegendWriter(document);
             var host = legendWriter.Decide(settings.LegendTemplateName);
@@ -184,7 +184,10 @@ namespace BuildingRegulationReview.FireReview
                 package.LegendViewUniqueIds,
                 legendWriter.Read(package),
                 legendWriter.IsViewNameTaken,
-                host);
+                host,
+                // The drawing, not the rows: what the adapter will draw and read back are the
+                // wrapped lines, so that is what「已經是這樣了」has to be compared against.
+                drawing);
 
             var sheetWriter = new RevitSheetWriter(document);
             var result = new FireReviewDocumentResult
@@ -388,7 +391,7 @@ namespace BuildingRegulationReview.FireReview
                         requests.Add(new SheetSlotRequest(ReviewSheetSlots.Plan, SheetSlotKind.ReviewPlan));
                         break;
                     case ReviewSheetSlots.Legend:
-                        requests.Add(legend.SlotRequest(ReviewSheetSlots.Legend, settings.TextHeightMm, isOptional: true));
+                        requests.Add(legend.SlotRequest(ReviewSheetSlots.Legend, settings, isOptional: true));
                         break;
                     case ReviewSheetSlots.Diagram:
                         requests.Add(new SheetSlotRequest(

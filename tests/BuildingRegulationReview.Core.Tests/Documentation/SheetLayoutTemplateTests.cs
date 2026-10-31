@@ -182,4 +182,24 @@ public sealed class SheetLayoutTemplateTests
         Assert.Equal(SheetLayoutTemplate.A1WidthMm, a1.PaperWidthMm);
         Assert.Equal(SheetLayoutTemplate.A1WidthMm, a1.ReservedRegions.Single().RightMm);
     }
+
+    /// <summary>
+    /// The number the legend is sized against has to be the one the layout actually splits the
+    /// content region by, or the legend is sized for a column it is never given
+    /// (ARCHITECTURE §6.2.12).
+    /// </summary>
+    [Fact]
+    public void The_side_column_width_is_the_one_the_layout_lays_out_with()
+    {
+        var template = SheetLayoutTemplate.Default;
+
+        var layout = SheetLayout.Arrange(template, new[]
+        {
+            new SheetSlotRequest("plan", SheetSlotKind.ReviewPlan),
+            new SheetSlotRequest("legend", SheetSlotKind.Legend, "圖例", 40, 40)
+        });
+
+        Assert.Equal(template.SideColumnWidthMm, layout.Slot("legend")!.Region.WidthMm, 6);
+        Assert.True(template.SideColumnWidthMm < template.ContentRegion.WidthMm);
+    }
 }
