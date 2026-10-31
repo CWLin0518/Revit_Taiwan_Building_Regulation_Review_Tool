@@ -215,6 +215,66 @@ public sealed class LegendUpdatePlan
 
     public int CountOf(LegendChange change) => Steps.Count(step => step.Change == change);
 
+    /// <summary>
+    /// What <c>ReviewPackage.LegendViewUniqueIds</c> has to hold after the run: the legend this run
+    /// printed first, then the package's own views that are still there and were not removed.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The order is the rule, not a tidy-up: <see cref="Build"/> takes the first remembered id that
+    /// is still in the project as the legend to update, so the one this run printed has to come
+    /// first. Otherwise the next run would update a spare and then plan to delete the legend that is
+    /// actually on the sheet.
+    /// </para>
+    /// <para>
+    /// Here rather than in the adapter because every part of it is a decision about the record —
+    /// which ids survive, in what order — and the adapter only contributes the two facts it alone
+    /// knows: which view ended up on the sheet, and which deletions Revit actually carried out. The
+    /// package's own spares that were reported instead of deleted
+    /// (<see cref="ExistingLegendView.OtherSheetName"/>) stay in the record, or they would be
+    /// orphaned with nothing left that knows they were ever the tool's.
+    /// </para>
+    /// </remarks>
+    /// <param name="rememberedUniqueIds">
+    /// <c>ReviewPackage.LegendViewUniqueIds</c> as it was before the run — the same list
+    /// <see cref="Build"/> was given.
+    /// </param>
+    /// <param name="targetUniqueId">
+    /// The legend the run printed, created or updated; null when it produced none, in which case the
+    /// record is only pruned.
+    /// </param>
+    /// <param name="removedUniqueIds">
+    /// What was actually deleted. Not read off <see cref="Removals"/>: a deletion Revit refused is
+    /// reported as 需人工處理 and that view is still there, so forgetting it would strand it.
+    /// </param>
+    public IReadOnlyList<string> Remember(
+        IEnumerable<string>? rememberedUniqueIds,
+        string? targetUniqueId = null,
+        IEnumerable<string>? removedUniqueIds = null)
+    {
+        var dropped = new HashSet<string>(ForgottenUniqueIds, StringComparer.Ordinal);
+        foreach (var id in Clean(removedUniqueIds)) dropped.Add(id);
+
+        var kept = new List<string>();
+        var target = string.IsNullOrWhiteSpace(targetUniqueId) ? null : targetUniqueId!.Trim();
+        if (target is not null) kept.Add(target);
+
+        foreach (var id in Clean(rememberedUniqueIds))
+        {
+            if (dropped.Contains(id)) continue;
+            if (string.Equals(id, target, StringComparison.Ordinal)) continue;
+            kept.Add(id);
+        }
+
+        return new ReadOnlyCollection<string>(kept);
+    }
+
+    /// <summary>Trimmed, blanks dropped, duplicates dropped — as <c>ReviewPackage</c> stores them.</summary>
+    private static IEnumerable<string> Clean(IEnumerable<string>? ids) => (ids ?? Array.Empty<string>())
+        .Where(id => !string.IsNullOrWhiteSpace(id))
+        .Select(id => id!.Trim())
+        .Distinct(StringComparer.Ordinal);
+
     public string Summary
     {
         get

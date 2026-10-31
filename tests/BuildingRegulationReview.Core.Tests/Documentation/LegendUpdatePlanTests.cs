@@ -448,4 +448,103 @@ public sealed class LegendUpdatePlanTests
         // One legend per package, so the key carries no subject.
         Assert.False(ManagedOutputKey.HasSubject(ManagedOutputKind.Legend));
     }
+
+    // ---- what the package remembers afterwards (P4-T05) ----------------------------------------
+
+    [Fact]
+    public void The_legend_this_run_printed_is_the_first_the_package_remembers()
+    {
+        var plan = LegendUpdatePlan.Build(Legend(), DefaultName);
+
+        // The created view's id exists only in the adapter, so it arrives as the target rather than
+        // being read out of the list.
+        Assert.Equal(new[] { "new-id" }, plan.Remember(Array.Empty<string>(), "new-id"));
+
+        // And when the target was already remembered, it is moved to the front: Build takes the
+        // first id that is still there as the legend to update, so a spare left in front of it
+        // would be updated next run while the legend on the sheet was planned for deletion.
+        Assert.Equal(
+            new[] { SecondId, FirstId },
+            LegendUpdatePlan.Build(Legend(), DefaultName).Remember(new[] { FirstId, SecondId }, SecondId));
+    }
+
+    [Fact]
+    public void A_legend_the_user_deleted_stops_being_remembered()
+    {
+        var plan = LegendUpdatePlan.Build(
+            Legend(),
+            DefaultName,
+            new[] { FirstId, SecondId },
+            new[] { Existing(SecondId, "圖例") });
+
+        Assert.Equal(new[] { FirstId }, plan.ForgottenUniqueIds);
+        Assert.Equal(new[] { SecondId }, plan.Remember(new[] { FirstId, SecondId }, SecondId));
+    }
+
+    [Fact]
+    public void A_removal_that_did_not_happen_keeps_the_legend_in_the_record()
+    {
+        var plan = LegendUpdatePlan.Build(
+            Legend(),
+            DefaultName,
+            new[] { FirstId, SecondId },
+            new[] { Existing(FirstId, "圖例"), Existing(SecondId, "多餘的圖例") });
+
+        Assert.Equal(LegendChange.Remove, Assert.Single(plan.Removals).Change);
+
+        // Carried out: forgotten. Refused by Revit, or blocked because the mark had gone: the view
+        // is still in the project, and forgetting it would leave it orphaned with nothing left that
+        // knows it was ever the tool's.
+        Assert.Equal(new[] { FirstId }, plan.Remember(new[] { FirstId, SecondId }, FirstId, new[] { SecondId }));
+        Assert.Equal(new[] { FirstId, SecondId }, plan.Remember(new[] { FirstId, SecondId }, FirstId));
+    }
+
+    [Fact]
+    public void A_spare_legend_on_somebody_elses_sheet_stays_in_the_record()
+    {
+        var plan = LegendUpdatePlan.Build(
+            Legend(),
+            DefaultName,
+            new[] { FirstId, SecondId },
+            new[] { Existing(FirstId, "圖例"), Existing(SecondId, "多餘的圖例", otherSheetName: "A-02 其他圖紙") });
+
+        // Reported rather than deleted, so it is still there and still the package's.
+        Assert.Empty(plan.Removals);
+        Assert.Single(plan.ManualActions);
+        Assert.Equal(new[] { FirstId, SecondId }, plan.Remember(new[] { FirstId, SecondId }, FirstId));
+    }
+
+    [Fact]
+    public void A_run_that_printed_no_legend_still_prunes_the_record()
+    {
+        var plan = LegendUpdatePlan.Build(
+            Legend(),
+            DefaultName,
+            new[] { FirstId },
+            Array.Empty<ExistingLegendView>(),
+            null,
+            LegendTemplateChoice.Decide(null, LegendHostAvailability.None));
+
+        Assert.True(plan.BlockedByHost);
+
+        // No target, so nothing is put in front; the id of the view the user deleted is dropped all
+        // the same, or the package would carry a dead id for ever.
+        Assert.Empty(plan.Remember(new[] { FirstId }));
+    }
+
+    [Fact]
+    public void The_remembered_ids_are_stored_the_way_the_package_stores_them()
+    {
+        var plan = LegendUpdatePlan.Build(Legend(), DefaultName);
+
+        // Trimmed, blanks dropped, duplicates dropped — ReviewPackage normalises its own list the
+        // same way, so a record written from this comes back unchanged and a re-run does not report
+        // a difference that is only spelling.
+        Assert.Equal(
+            new[] { FirstId, SecondId },
+            plan.Remember(new[] { " " + FirstId + " ", SecondId, FirstId, string.Empty, "   " }));
+
+        Assert.Equal(new[] { FirstId }, plan.Remember(new[] { FirstId }, "  "));
+        Assert.Equal(new[] { FirstId }, plan.Remember(null, " " + FirstId + " "));
+    }
 }

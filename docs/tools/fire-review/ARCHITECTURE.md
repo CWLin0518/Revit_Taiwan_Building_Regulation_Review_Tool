@@ -54,8 +54,9 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 
 規格見 [SPEC.md](SPEC.md) §12。資料模型全部放在 `Application/Documentation`，不參考 Revit API 與 WPF：
 版面要在建立任何視圖之前就能預覽與做碰撞檢查（SPEC §12.3），所以排版與碰撞必須在沒有開 Revit
-的情況下也能算、也能測。真的動到 Revit 文件的只有 `Revit/Documentation` 下的兩個 Adapter 類別
-（`RevitSheetWriter`、`RevitTitleBlockCatalog`，§6.2.5），它們只負責讀回實況與把計畫執行出來。
+的情況下也能算、也能測。真的動到 Revit 文件的只有 `Revit/Documentation` 下的三個 Adapter 類別
+（`RevitSheetWriter`、`RevitTitleBlockCatalog`，§6.2.5；`RevitLegendWriter`，§6.2.7），
+它們只負責讀回實況與把計畫執行出來。
 
 ### 6.1 類別
 
@@ -73,7 +74,7 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `ReviewLegend` | `ReviewLegend.cs` | 把摘要、檢討表的 Type 彙總、`ReviewMarkupPlan` 畫出來的紅色標示與區劃底色、規則版本／時間／執行狀態填進四個圖例區（P4-T03） |
 | `LegendTemplateChoice`、`LegendHostKind`、`LegendTemplateOption`、`LegendHostAvailability` | `LegendTemplateChoice.cs` | 圖例要放在哪種視圖（圖例視圖／退用繪圖視圖）、要套哪個 View Template，以及每一種 fallback 的明確警告（P4-T03） |
 | `LegendContent` | `LegendContent.cs` | 一份圖例「說了什麼」：印出的行＋色塊，兩邊同樣正規化，供重跑比對 |
-| `LegendUpdatePlan`、`LegendUpdateStep`、`ExistingLegendView` | `LegendUpdatePlan.cs` | 重跑時的 Create／Update／Unchanged／Remove 步驟、需人工處理項與「工作包記得但已不存在」的 UniqueId（P4-T03） |
+| `LegendUpdatePlan`、`LegendUpdateStep`、`ExistingLegendView` | `LegendUpdatePlan.cs` | 重跑時的 Create／Update／Unchanged／Remove 步驟、需人工處理項與「工作包記得但已不存在」的 UniqueId（P4-T03）；`Remember` 算出執行後工作包要記住哪些圖例、以什麼順序（P4-T05） |
 | `SheetTitleBlockChoice`、`SheetTitleBlockResolution`、`SheetTitleBlockOption` | `SheetTitleBlockChoice.cs` | 圖紙要用哪一個圖框（設定指定／由專案決定／專案沒有圖框），以及每一種 fallback 的明確警告（P4-T04） |
 | `SheetAssemblyPlan`、`SheetChange`、`SheetStep`、`ViewportStep`、`ExistingSheet`、`ExistingViewport` | `SheetAssemblyPlan.cs` | 重跑時圖紙本身（Create／Update／不變）與每個視埠（Create／Update／不變／刪除）的步驟、需人工處理項、`ForgottenSheetUniqueId`、`BlockedByLayout`，以及帶著「別人的視埠擋到路」的 `Layout`（P4-T04） |
 | `ViewportPlacementSignature` | `ViewportPlacementSignature.cs` | 視埠位置記錄的格式與解析（`BCRVP/1/<slotKey>/<x>/<y>`，數字用 invariant）、`IsManualPosition`（記錄與現況對不上、或沒有記錄／讀不懂＝人工位置）（P4-T04） |
@@ -81,6 +82,7 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `DocumentationNotes` | `DocumentationNotes.cs` | 還沒有 plan（因此還沒有 `Builder`）的階段怎麼說話：量紙張與讀回圖紙的註記與需人工處理項，交給 `Builder` 的 `carried`；另含訊息裡長名單的截短（`Abbreviate`）（P4-T04 review 修正） |
 | `RevitTitleBlockCatalog` | `Revit/Documentation/RevitTitleBlockCatalog.cs` | 列出圖框（「家族名 : 類型名」）、包 `SheetTitleBlockChoice.Decide`、`Pick`（排版前就要知道「由專案決定」會挑哪一個）／`Resolve`（交易內啟用並回報）、`OnSheet`（既有圖紙的圖框名＋數量）、從 `SHEET_WIDTH`／`SHEET_HEIGHT` 量紙張並交給 `WithMeasuredPaper`（P4-T04） |
 | `RevitSheetWriter`、`SheetReadback` | `Revit/Documentation/RevitSheetWriter.cs` | Revit 端唯一會動到圖紙與視埠的地方：`Read`（既有圖紙、`ExistingSheet`、人工位置三樣一起讀）、`ReusableSheet`（只有帶本工具標記的圖紙才會被沿用，`Inspect` 與 `Assemble` 都只拿它）、`Inspect`（只有 Revit 知道的不可放置／已在其他圖紙）、`Assemble`（`TransactionGroup` 下建立／更新圖紙與視埠，`dryRun` 整組 `RollBack`）（P4-T04） |
+| `RevitLegendWriter`、`LegendApplyResult` | `Revit/Documentation/RevitLegendWriter.cs` | Revit 端唯一會動到圖例視圖的地方：`Availability`／`Templates`／`Decide`（專案能用哪種視圖與哪些樣板）、`Read`（工作包自己的圖例現在說什麼、是否被放在別人的圖紙上）、`Apply`（**要求呼叫端已開好 Transaction**：複製圖例視圖或建繪圖視圖、套樣板、1:1、逐行畫文字與色塊、刪多餘的圖例），結果帶要放進圖紙 slot 的 `ElementId` 與工作包要記住的 UniqueId（P4-T05） |
 | `ReviewMarkupColors` | `../Reviews/ReviewMarkupColors.cs` | 檢討視圖唯一會自己上的顏色（未符合＝`#FF0000`）；Revit 標示器與圖例共用同一個值 |
 | `ReviewRunStateText` | `../Reviews/ReviewReadableText.cs` | 執行狀態的中文（執行中／已完成／已取消／執行失敗），SPEC §12.2 要印在圖上 |
 | `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴 |
@@ -425,6 +427,59 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   反向驗證中「最後一個區塊後面也加間距」這個變異**確認不可觀察**（`top` 在最後一行之後沒人再讀），
   刻意不為它硬湊一條測試。
 
+#### 6.2.7 Revit 端的圖例視圖（P4-T05）
+
+`RevitLegendWriter` 把 §6.2.2 的計畫與 §6.2.6 的逐行版面執行到 Revit 文件上。先做它而不先做 use case：
+圖紙的圖例 slot 需要**真實的 `ElementId`** 才放得上視埠，而 `RevitSheetWriter.Assemble` 不會自己建立
+視圖（找不到就回報「找不到要放上圖紙的視圖」）。
+
+- **`Apply` 不自己開 Transaction**，與 `RevitDraftingViewWriter.Ensure` 一致，和 `Assemble` 相反。
+  原因是順序：圖例視圖必須在 `SheetAssemblyPlan` 建起來之前就存在並提交，而 `Assemble` 會開**它自己的**
+  `TransactionGroup`。所以 `dryRun` 要由呼叫端用一個外層 `TransactionGroup` 包住整個圖說階段再
+  `RollBack`；只復原圖例那一段會讓圖紙預覽變成「找不到要放上圖紙的視圖」，預覽本身就是錯的。
+- **`Availability` 問的是「有沒有圖例視圖可以複製」，不是「有沒有圖例視圖」**
+  （`CanViewBeDuplicated`），而且 `Apply` 從同一份清單複製。否則唯一的圖例視圖拒絕被複製時，
+  使用者會先被告知「有圖例視圖可用」，然後在真的要建立的那一刻失敗——§6.2.2 說過那是警告來不及的地方。
+- **複製來的圖例視圖要先清空**。Revit 複製 Legend 視圖會連內容一起複製，而那些元素不帶本工具的標記，
+  `Erase` 不會動它們；留著就會把別人的圖例印在本工作包的圖例底下。清空只發生在**這次剛複製出來的**
+  視圖上（裡面每一樣東西都是這次複製產生的），既有視圖一律只刪自己標記過的內容（SPEC §10.4）。
+- **視圖比例設 1:1，而且設完要讀回來確認**。1:1 時模型 mm ＝ 紙上 mm，`LegendDrawing` 的座標才對得上
+  （`Article164DrawingBuilder` 的圖例也是這樣）。視圖樣板可能鎖住比例，那會讓圖例印出來的大小與排版
+  保留的空間不一致——正是 §6.2.6 要消掉的那種「無人回報的溢出」。所以 `SetOneToOne` 設定失敗不拋，
+  改成讀回 `view.Scale`，不是 1 就回報需人工處理。
+- **樣板只在建立那一刻套用**。每次重跑都重套會跟改過樣板的使用者打架，與「既有圖例不改名」同一個理由
+  （§6.2.2）。樣板在列出之後、套用之前消失（專案在執行中途被改）時回報需人工處理、不拋，
+  與 `RevitTitleBlockCatalog.Resolve` 對圖框的處置一致。
+- **一行一個 `TextNote`，左對齊、垂直居中於該行的中線**。一行一個是為了色塊能精確對齊，也讓「讀回來的」
+  就是「畫出去的」那一份（§6.2.2 的比對單位）。垂直居中讓文字與色塊齊平，不依賴字型的 ascent／descent
+  （`Article164DrawingBuilder` 的圖例表格已經用這個慣例）。**整行沒有字時不建立 `TextNote`（Revit 不收
+  空字串），但色塊照畫**——`LegendContent` 兩側都會丟掉那個空行、兩側都留著色塊，所以重跑仍然比得相等。
+- **一種顏色一個 `FilledRegionType`，名稱帶 hex**（`防火檢討圖例色塊 #RRGGBB`），每次執行都重設它的
+  實心填滿與前景色。這樣**讀回色塊就是讀型別的 `ForegroundPatternColor`**，不必從幾何猜顏色，
+  而名稱的承諾（這個型別就是這個顏色）也不會被別人改掉之後一直錯下去。
+  文字型別同理（`防火檢討圖例文字`，每次都把 `TEXT_SIZE` 設成 `LegendDrawing.TextHeightMm`）。
+- **讀不到顏色的色塊不列進 `LegendContent`，不猜一個顏色補上**。少一個色塊會比出「要更新」然後重畫，
+  猜錯則會讓圖例一直停在錯的顏色上並宣稱「不變」。
+- **文字型別建不出來時退用專案既有的型別並說明「高度可能與設定不同」**，而不是整份圖例不印字：
+  一張沒有圖例的圖紙比字高差一點的圖例更糟。專案連一個文字型別／填滿區域型別都沒有時回報需人工處理。
+- **色塊小於 Revit 的最短曲線長度時跳過並回報「請把文字高度加大」**。色塊是與文字一樣高的色條
+  （§6.2.6），所以文字高度小到某個程度它就畫不出來；這是使用者改得動的設定，不是程式錯誤。
+- **刪除多餘圖例在刪掉的那一刻再確認一次標記**（與 §6.2.5 對視埠的規則相同）。
+  已經放在別人圖紙上的多餘圖例在 plan 層就改成回報，不會進到這裡。
+- **`Read` 只看 `package.LegendViewUniqueIds`，依記錄順序**；記錄指到的視圖既不是圖例視圖也不是繪圖視圖時
+  **跳過**（當成「工作包記得但不存在」），因為那種視圖裝不了圖例，改寫它比在旁邊另建一個更糟。
+- **執行後工作包要記住什麼，由 `LegendUpdatePlan.Remember` 決定，不在 Adapter 裡算**。
+  哪些 id 留下、順序怎麼排都是對「記錄」的決定（純邏輯、可測）；Adapter 只提供兩個只有它知道的事實：
+  哪個視圖最後成了圖例、哪些刪除 Revit 真的做掉了。**順序是規則不是整理**：`Build` 把第一個還存在的
+  id 當成要更新的那一個，所以這次印出來的必須排第一，否則下一次會去更新一個多餘的、然後計畫刪掉
+  真正在圖紙上的那一個。**Revit 拒絕的刪除（或因標記不在而沒刪的）要留在記錄裡**，否則那個視圖會變成
+  孤兒——再也沒有東西知道它曾經是本工具做的。`BlockedByHost`（這次沒建圖例）時記錄照樣要修剪，
+  不然使用者刪掉的視圖 id 會被永遠記著。
+- **`LegendTemplateChoice.Warnings` 與 `LegendUpdatePlan.ManualActions` 由 `Apply` 一起寫進
+  `DocumentationNotes`**，這是唯一出口（§6.2.2 要求兩者一起顯示，而 `BlockedByHost` 的計畫自己不帶
+  原因）。呼叫端因此不必記得這條規則，也**不得**再重複回報一次。plan 的 `Summary` 一併寫成註記，
+  比照 `SheetAssemblyResult.Builder` 把 plan 的摘要種進結果。
+
 ### 6.3 待定
 
 - 摘要列的理由長度上限：目前不截斷，整句 `說明` 都進 `ReviewSummaryRow.Reason`（第79條之4 外牆那幾
@@ -438,6 +493,12 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   原本待實測的「`manualRegions` 要傳哪些」**已定案**（2026-10-31）：靠視埠上的位置記錄
   （`ViewportPlacementSignature`）比對上次工具放在哪與現在在哪，對不上的才是人工位置；沒有記錄或
   記錄讀不懂的一律算人工位置。所以不會出現「永遠保留第一次的位置」。
+- Revit 端的圖例視圖（`RevitLegendWriter`）**已實作**（2026-10-31，見 §6.2.7）。**還沒有呼叫端**：
+  圖說的 use case（`FireReviewDocumentModel`，吃 `Document`、不碰 WPF）、面板項目與
+  `fire_review_document_*` MCP 工具（原則 1）都還沒做，所以 `RevitLegendWriter` 與
+  `RevitSheetWriter` 到目前為止一行都沒被執行過（零覆蓋，驗證清單 V-38、V-39）。
+  排版預覽視窗要把 `Article164LayoutPreviewWindow` 抽成共用（DESIGN §4.1），並在那時決定摘要列理由的
+  截斷規則（本節第一項）。
   **仍待實機驗證**：這段程式目前沒有任何呼叫端（面板項目與 use case 屬 P4-T05），
   `RevitSheetWriter`／`RevitTitleBlockCatalog` 是 `internal` 且無人使用，等於一行都還沒被執行過；
   驗證項已登記 V-38（[checklist](../../verification/checklist.md) §3.1）。
