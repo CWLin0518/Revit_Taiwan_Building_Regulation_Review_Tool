@@ -34,6 +34,49 @@ namespace BuildingRegulationReview.Mcp.FireReview
             ["summary"] = Summary(reading.Summary)
         };
 
+        /// <summary>
+        /// 圖說設定 as the run read them, echoed back so an agent can see what its parameters became
+        /// — including the two it did not pass and the width an omitted 圖例寬度上限 resolved to.
+        /// </summary>
+        public static JsonObject Settings(DocumentationSettings settings) => new JsonObject
+        {
+            ["text"] = settings.ToString(),
+            ["schemaVersion"] = settings.SchemaVersion,
+            ["textHeightMm"] = settings.TextHeightMm,
+            ["areaDecimals"] = settings.AreaDecimals,
+            ["titleBlockTypeName"] = settings.TitleBlockTypeName,
+            ["legendTemplateName"] = settings.LegendTemplateName,
+            ["includeSingleLineDiagram"] = settings.IncludeSingleLineDiagram,
+            ["sheetNumberPrefix"] = settings.SheetNumberPrefix,
+            ["legendMaxWidthMm"] = settings.LegendMaxWidthMm,
+            // What the legend was actually laid out to, which is the answer an agent needs when it
+            // passed no width: the column the paper leaves beside the plan.
+            ["legendWidthLimitMm"] = settings.LegendWidthLimitMm,
+            ["maxRowLines"] = settings.MaxRowLines,
+            ["paperWidthMm"] = settings.Layout.PaperWidthMm,
+            ["paperHeightMm"] = settings.Layout.PaperHeightMm
+        };
+
+        /// <summary>
+        /// What this project offers the two settings that name something in it — the same two lists
+        /// the panel's dropdowns hold, so an agent picks a 圖框 or a 圖例樣板 from what is there
+        /// instead of guessing a name (原則 1).
+        /// </summary>
+        public static JsonObject Choices(DocumentationChoices choices) => new JsonObject
+        {
+            ["titleBlockTypeNames"] = JsonValue.Array(choices.TitleBlocks.Select(option => option.Name)),
+            ["legendHost"] = JsonValue.Of(choices.LegendHost),
+            ["legendHostText"] = choices.LegendHost.HasValue
+                ? LegendHostKindText.Describe(choices.LegendHost.Value)
+                : null,
+            ["hasLegendView"] = choices.LegendHosts.HasLegendView,
+            ["hasDraftingViewType"] = choices.LegendHosts.HasDraftingViewType,
+            // Only the templates that can apply to the host this project will use; a Legend template
+            // cannot be applied to a Drafting View, so offering it would be offering a warning.
+            ["legendTemplateNames"] = JsonValue.Array(choices.ForHost.Select(option => option.Name)),
+            ["summary"] = choices.ToString()
+        };
+
         /// <summary>The 檢討摘要 the sheet would print; null when there is no completed run to print.</summary>
         public static JsonValue Summary(ReviewSummary summary)
         {

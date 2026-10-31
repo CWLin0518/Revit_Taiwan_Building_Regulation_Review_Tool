@@ -293,4 +293,33 @@ public class DocumentationSettingsTests
         Assert.Equal(1, settings.AreaDecimals);
         Assert.False(settings.IncludeSingleLineDiagram);
     }
+
+    /// <summary>
+    /// The published bounds are the bounds. Both the panel's 圖說設定 fields and the MCP tools' schema
+    /// state these numbers to the user, so a range that drifted from what the constructor accepts
+    /// would have a field refusing a value its own label calls valid.
+    /// </summary>
+    [Fact]
+    public void TheRangesItDeclaresAreTheRangesItAccepts()
+    {
+        var settings = DocumentationSettings.Default;
+
+        settings.WithTextHeight(DocumentationSettings.MinTextHeightMm);
+        settings.WithTextHeight(DocumentationSettings.MaxTextHeightMm);
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => settings.WithTextHeight(DocumentationSettings.MinTextHeightMm / 2));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => settings.WithTextHeight(DocumentationSettings.MaxTextHeightMm * 2));
+
+        settings.WithLegendMaxWidth(DocumentationSettings.MinLegendWidthMm);
+        settings.WithLegendMaxWidth(DocumentationSettings.MaxLegendWidthMm);
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => settings.WithLegendMaxWidth(DocumentationSettings.MinLegendWidthMm - 1));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => settings.WithLegendMaxWidth(DocumentationSettings.MaxLegendWidthMm + 1));
+
+        settings.WithMaxRowLines(DocumentationSettings.MaxRowLineLimit);
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => settings.WithMaxRowLines(DocumentationSettings.MaxRowLineLimit + 1));
+    }
 }

@@ -104,7 +104,8 @@
 | 檢討結果視窗 | `FireReview/FireReviewWindow.cs` | 前置檢查、進度／取消、檢討表、明細、覆寫、日誌；新工具的結果視窗以它為範本 |
 | 人工覆寫對話框 | `FireReview/FireReviewOverrideDialog.cs` | 覆寫原因與註解 |
 | 排版預覽視窗 | `Documentation/SheetLayoutPreviewWindow.cs` | 吃一個 `SheetLayout`（§4.2），畫出紙張、保留區與每個視埠，拖曳安排位置，隨拖曳列出重疊／超出邊界／放不下，並提供「重新排版」；有擋下的問題時「確定」停用。視窗只負責顯示與拖曳，位置與碰撞一律問 `SheetLayout`，不自己算一套。回傳 `Placements`（＝`SheetLayout.Regions`），呼叫端原樣交給 `SheetLayout.Arrange` 的人工位置就會做出使用者確認的那張圖。第 164 條圖說與防火檢討圖說製作共用 |
-| 圖框與文字大小 | `Article164TitleBlockWindow` | 選圖框族群類型與文字高度（第 164 條專用，尚未共用） |
+| 圖說設定欄位 | `Documentation/DocumentationSettingsEditor.cs` | 收合式 `Expander`「圖說設定」，`DocumentationSettings` 的八個欄位（文字高度、面積小數位、圖號前綴、圖例寬度上限、每列最多行數、圖框、圖例樣板、是否放單線圖）。範圍一律取 `DocumentationSettings` 宣告的常數並以中文說明，驗不過就不組設定（`TryBuild`）；`BuildOrDefault` 給「不該因為打錯字而失敗」的讀取路徑用。自己不讀模型——兩個下拉由呼叫端在 API context 讀好 `DocumentationChoices` 再 `ShowChoices`。任何要讓使用者設定圖說版面的工具都用這個，不要各自做一組欄位 |
+| 圖框與文字大小 | `Article164TitleBlockWindow` | 選圖框族群類型與文字高度（第 164 條專用，尚未共用；日後可改用上一列的 `DocumentationSettingsEditor`） |
 
 ### 4.2 Application／Domain
 
@@ -122,6 +123,7 @@
 | 圖說內容模型 | `Application/Documentation/ReviewSummaryRow`、`ReviewSummary`、`ReviewLegendModel`、`ReviewLegend`、`DocumentationSettings` | 摘要列（拒收不可追溯文字）、由 `ReviewTable` 建出的區劃檢討摘要與圖紙註記、四區圖例與所需紙張估算（`Draw`／`SlotRequest` 都有吃 `DocumentationSettings` 的多載，寬度上限與每列行數從設定來）、由摘要與標示計畫填出圖例內容（Type 彙總、顏色說明、規則版本與執行狀態）、樣板設定 |
 | 圖例的逐行版面 | `Application/Documentation/ReviewLegendModel.Draw`、`LegendDrawing`、`LegendLinePlacement` | 圖例在紙上的逐行位置（公釐、以圖例自己的左下角為原點、Y 向上）＋色塊矩形，**同時**是 `SlotRequest` 保留的尺寸與 Adapter 要畫的幾何（兩邊各算一次必定對不上，溢出視埠且沒人回報）。一列的文字自帶換行時逐行拆開，與 `LegendContent` 的比對單位相同。任何「先預覽版面、後才真的畫」的內容都可沿用這個形式 |
 | 紙上的字有多寬、怎麼斷行 | `Application/Documentation/LegendTextMetrics` | `EmWidth`（全形 1 em、半形 0.55 em，全域唯一一份）、`Wrap`（超過欄寬就斷行，不丟字、續行不縮排——讀回來會被 trim）、`Cap`（真的要截才截，行尾 `…（詳見檢討表）`）。欄寬預設取 `SheetLayoutTemplate.SideColumnWidthMm`。任何要把長字串排進固定寬度的圖面文字都用這個，不要再估一次字寬 |
+| 圖說設定可以挑什麼 | `Application/Documentation/DocumentationChoices` | 專案提供給「圖框」與「圖例樣板」兩個設定的候選清單，外加 `LegendHostAvailability`。`LegendHost`／`ForHost` 問 `LegendTemplateChoice.Decide`，所以下拉過濾用的主視圖種類與真的會用的那個一定一致；`LegendTemplates` 仍保留兩種視圖的樣板，警告要用。面板的兩個下拉與 MCP 回傳的 `choices` 同一份。Revit 端的讀取點只有 `FireReviewDocumentModel.ReadChoices` |
 | 圖紙的圖框選擇 | `Application/Documentation/SheetTitleBlockChoice`、`SheetTitleBlockOption` | 設定指定的圖框找不到／只差大小寫／有數個同名／專案完全沒有圖框，四種情形各有明確警告且不悄悄替換；不阻擋圖紙建立。紙張尺寸與圖框保留區不在這裡，要成對交給 `SheetLayoutTemplate.WithPaper`／`WithReserved` |
 | 圖例視圖的樣板與重跑更新 | `Application/Documentation/LegendTemplateChoice`、`LegendContent`、`LegendUpdatePlan` | 指名的 View Template 找不到就退用預設並明確警告、專案沒有圖例視圖時退用繪圖視圖、重跑靠 UniqueId 找既有圖例並比對內容輸出 Create／Update／Unchanged／Remove（別的圖紙上的多餘圖例改回報不刪） |
 | 圖紙與視埠的重跑更新 | `Application/Documentation/SheetAssemblyPlan`、`SheetStep`、`ViewportStep`、`ExistingSheet`、`ExistingViewport` | 重跑不新增重複圖紙：工作包記錄說「是哪一張」、受管理標記說「是不是本工具的」，沒有標記就不改寫而另建並回報；視埠靠「它顯示的視圖 UniqueId」對上 slot，位置由 `SheetLayout.Arrange` 決定（保留人工位置），只刪自己的視埠、別人的視埠擋到路時回報不動 |

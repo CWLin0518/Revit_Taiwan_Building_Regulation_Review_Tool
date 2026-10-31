@@ -87,13 +87,15 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `ReviewMarkupColors` | `../Reviews/ReviewMarkupColors.cs` | 檢討視圖唯一會自己上的顏色（未符合＝`#FF0000`）；Revit 標示器與圖例共用同一個值 |
 | `ReviewRunStateText` | `../Reviews/ReviewReadableText.cs` | 執行狀態的中文（執行中／已完成／已取消／執行失敗），SPEC §12.2 要印在圖上 |
 | `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴、圖例寬度上限（`LegendMaxWidthMm`，null＝由樣板側欄決定）、每列最多行數（`MaxRowLines`，0＝不限制） |
+| `DocumentationChoices` | `DocumentationChoices.cs` | 專案給那兩個「從專案裡挑」的設定什麼可挑：圖框類型清單、可套用到圖例的視圖樣板清單（`ForHost`）、`LegendHostAvailability`。主視圖種類問 `LegendTemplateChoice`，面板下拉與 `fire_review_document_check` 的 `choices` 同一份（P4-T05，§6.2.13） |
 | `DocumentationEligibility` | `DocumentationEligibility.cs` | SPEC §12.4 的過期防護：沒有已完成紀錄＝連預覽都不行、過期＝只能預覽、現行＝可以出圖；拒絕的理由用摘要自己的字（P4-T05） |
 | `ReviewSheetSlots` | `ReviewSheetSlots.cs` | 圖紙的三個 slot key（`plan`、`legend`、`diagram`）。會被寫進視埠的位置記錄，所以逐字固定（P4-T05） |
-| `FireReviewDocumentModel`、`FireReviewDocumentResult` | `src/BuildingRegulationReview/FireReview/FireReviewDocumentModel.cs` | 圖說的 use case（外掛專案，吃 `Document`、不碰 WPF）：`Read`（能不能出圖，不開交易）、`Produce`／`TryProduce`（外層 `TransactionGroup` 底下建圖例→量紙張→讀回圖紙→排版→組裝→回寫工作包，`dryRun` 整批復原）（P4-T05，§6.2.8） |
+| `FireReviewDocumentModel`、`FireReviewDocumentResult` | `src/BuildingRegulationReview/FireReview/FireReviewDocumentModel.cs` | 圖說的 use case（外掛專案，吃 `Document`、不碰 WPF）：`Read`（能不能出圖，不開交易）、`ReadChoices`（圖框與圖例樣板的候選清單，單一讀取點，§6.2.13）、`Produce`／`TryProduce`（外層 `TransactionGroup` 底下建圖例→量紙張→讀回圖紙→排版→組裝→回寫工作包，`dryRun` 整批復原）（P4-T05，§6.2.8） |
 | `DocumentationReport`、`DocumentationReportSection` | `DocumentationReport.cs` | 一次圖說製作給人看的樣子：一行標題＋六塊（模型變更／檢討摘要／圖紙排版／註記／需人工處理／逐項結果）。面板項目與 MCP 工具共用；被擋的理由優先於圖紙摘要，同一句話只出現一次但只有一個階段知道的話一定出現（P4-T05，§6.2.9） |
-| `FireReviewDocumentWindow`、`FireReviewDocumentCommand`、`ReviewPackagePicker` | `src/BuildingRegulationReview/FireReview/`、`src/BuildingRegulationReview/FireReviewDocumentCommand.cs` | 面板項目「圖說製作」：無模式視窗（掃描／預覽／產生都經一個 `ExternalEvent`）、面板進入點、三個面板項目共用的套件選擇流程（P4-T05，§6.2.9） |
-| `DocumentCheckTool`、`DocumentRunTool`、`DocumentOutputTool`、`FireReviewDocumentJson` | `src/BuildingRegulationReview/Mcp/FireReview/FireReviewMcpTools.cs`、`FireReviewDocumentJson.cs` | 圖說的三個 MCP 工具（`fire_review_document_check`／`_run`／`_get_output`）與它們的 JSON：包的是面板按下去呼叫的同一段 use case 與同一份 `DocumentationReport` 用字，只多加 UniqueId、毫米與筆數（P4-T05，§6.2.10） |
+| `FireReviewDocumentWindow`、`FireReviewDocumentCommand`、`ReviewPackagePicker` | `src/BuildingRegulationReview/FireReview/`、`src/BuildingRegulationReview/FireReviewDocumentCommand.cs` | 面板項目「圖說製作」：無模式視窗（掃描／預覽／產生都經一個 `ExternalEvent`）、面板進入點、三個面板項目共用的套件選擇流程（P4-T05，§6.2.9）；視窗嵌一個 `DocumentationSettingsEditor`，按鈕按下時才讀欄位、掃描時順便填下拉清單（§6.2.13） |
+| `DocumentCheckTool`、`DocumentRunTool`、`DocumentOutputTool`、`FireReviewDocumentJson` | `src/BuildingRegulationReview/Mcp/FireReview/FireReviewMcpTools.cs`、`FireReviewDocumentJson.cs` | 圖說的三個 MCP 工具（`fire_review_document_check`／`_run`／`_get_output`）與它們的 JSON：包的是面板按下去呼叫的同一段 use case 與同一份 `DocumentationReport` 用字，只多加 UniqueId、毫米與筆數（P4-T05，§6.2.10）；`_check` 與 `_run` 開同樣八個圖說設定參數（`AddDocumentSettingsSchema`／`DocumentSettings` 共用一份），`_check` 另回傳 `choices`（§6.2.13） |
 | `SheetLayoutPreviewWindow` | `src/BuildingRegulationReview/Documentation/SheetLayoutPreviewWindow.cs` | 共用的排版預覽視窗（DESIGN §4.1）：畫紙張、保留區與每個視埠，拖曳安排位置，隨拖曳列出重疊／超出邊界／放不下，「重新排版」，有擋下的問題時不讓確定。只顯示與拖曳，位置與碰撞一律問 `SheetLayout`（P4-T05，§6.2.11） |
+| `DocumentationSettingsEditor` | `src/BuildingRegulationReview/Documentation/DocumentationSettingsEditor.cs` | 共用的「圖說設定」`Expander`（DESIGN §4.1，預設收合）：八個 `DocumentationSettings` 欄位、以宣告的範圍常數做中文範圍檢查（`TryBuild`／`BuildOrDefault`）、下拉清單由呼叫端在 API context 讀好的 `DocumentationChoices` 填（`ShowChoices`）。自己不讀模型（P4-T05，§6.2.13） |
 
 檔案欄的相對路徑以 `src/BuildingRegulationReview.Application/Documentation/` 為基準；標 `Revit/` 開頭的兩個
 類別在 Revit Adapter 專案（`src/BuildingRegulationReview.Revit/Documentation/`），是這一節唯一參考 Revit API 的程式。
@@ -554,8 +556,9 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   「沒有套件時該先做什麼」由呼叫端傳（驗證清單 C-12），行為則統一：Area Plan 已被刪除的套件排除並
   說明、只有一個就不問、完全沒有就給一句指向前一步的訊息。編輯器與檢討兩個既有呼叫端一併改用它，
   編輯器的標籤因此也會退用來源樓層平面名稱（原本只會退成 GUID）。
-- **欄位 UI（文字高度、圖框、圖號前綴、單線圖）還沒做**，目前一律 `DocumentationSettings.Default`；
-  有勾選框的只有「重新排版」（`SheetLayoutMode`），視埠位置則由「排版預覽」按鈕負責（§6.2.11）。
+- **欄位 UI 後來補上**（2026-11-01，見 §6.2.13）：八個 `DocumentationSettings` 欄位做在共用的
+  `DocumentationSettingsEditor`（「圖說設定」`Expander`，預設收合），按鈕按下時才讀；視窗本身不保存
+  任何設定。另有「重新排版」勾選框（`SheetLayoutMode`），視埠位置由「排版預覽」按鈕負責（§6.2.11）。
 
 #### 6.2.10 圖說的 MCP 工具（P4-T05）
 
@@ -662,6 +665,58 @@ SPEC §12.3「建立前顯示視埠位置預覽與碰撞檢查」。視窗是共
 - **半形連續字串的斷點會往回退**到空白或 `-_/\,;:.)]}=` 之後，整段都退不到就硬切；全形照字斷，中文本來
   就是這樣排的。
 
+#### 6.2.13 圖說設定的欄位 UI 與 MCP 參數（P4-T05）
+
+§6.3 的「欄位 UI 尚未做」。在這之前，面板視窗與三個 MCP 工具一律用 `DocumentationSettings.Default`：
+`DocumentationSettings` 的八個欄位全都只有程式改得動，使用者唯一真的設定得到的是「重新排版」勾選框。
+
+| 層 | 做什麼 |
+| --- | --- |
+| `DocumentationChoices`（Application，新檔） | 下拉清單的內容：專案裡的圖框類型、可套用到圖例的視圖樣板、`LegendHostAvailability`。`LegendHost` 與 `ForHost` 問 `LegendTemplateChoice.Decide`，不自己判斷主視圖種類（原則 4） |
+| `FireReviewDocumentModel.ReadChoices(document)`（外掛） | 唯一的讀取點：`RevitTitleBlockCatalog.Options()` ＋ `RevitLegendWriter.Templates()`／`Availability()`，面板與 MCP 共用 |
+| `DocumentationSettingsEditor`（外掛，新檔，`Documentation/`） | 共用的「圖說設定」`Expander`（預設收合）：八個欄位、範圍檢查、`TryBuild`／`BuildOrDefault`、`ShowChoices`、`SetFieldsEnabled` |
+| `FireReviewDocumentWindow` | 多一列 `_settings`；按鈕按下時才讀欄位（`TryReadSettings`），掃描時順便填下拉清單 |
+| `AddDocumentSettingsSchema`／`DocumentSettings`（`FireReviewMcpTools`） | 八個 MCP 參數的 schema 與組裝，`_check` 與 `_run` 共用一份 |
+| `FireReviewDocumentJson.Settings`／`Choices` | 回傳本次用的設定（含 `legendWidthLimitMm`）與可選的名稱清單 |
+
+**八個欄位**（範圍即 `DocumentationSettings` 宣告的常數，不另寫一份）
+
+| 欄位 | MCP 參數 | 範圍／預設 |
+| --- | --- | --- |
+| 文字高度 | `textHeightMm` | `MinTextHeightMm`～`MaxTextHeightMm`（0.5～20），預設 2.5 |
+| 面積小數位 | `areaDecimals` | 0～`ReviewValueText.MaxFixedDecimals`，預設 2 |
+| 圖號前綴 | `sheetNumberPrefix` | 不可空白，預設 `FR` |
+| 圖例寬度上限 | `legendMaxWidthMm` | `MinLegendWidthMm`～`MaxLegendWidthMm`（40～2000）或留空／null＝依圖框樣板側欄 |
+| 每列最多行數 | `maxRowLines` | 0（不限）～`MaxRowLineLimit`（20），預設 0 |
+| 圖框 | `titleBlockTypeName` | 下拉／null＝由專案決定 |
+| 圖例樣板 | `legendTemplateName` | 下拉／null＝不套用 |
+| 區劃單線圖 | `includeSingleLineDiagram` | 勾選框，預設 true |
+
+**幾個刻意的決定**
+
+- **候選清單只有一個讀取點**。`ReadChoices` 在 use case 那一層，面板（經 `Post`，Revit API context）與
+  `fire_review_document_check` 都呼叫它；兩個 Adapter 各自管好「圖框名稱怎麼拼」（`家族名 : 類型名`）與
+  「哪些樣板套得到圖例」，面板不自己列舉（原則 4）。
+- **`ForHost` 只給本專案主視圖種類的樣板**。圖例樣板套不到繪圖視圖，下拉裡放它等於先給一個警告；但
+  `LegendTemplates` 仍保留兩種，因為「你指定的是另一種視圖的樣板」那句警告是 `LegendTemplateChoice`
+  要寫的，而它需要完整清單才寫得出來。
+- **`LegendHost` 問 `LegendTemplateChoice.Decide`**，不從 `LegendHostAvailability` 自己推。下拉過濾用的
+  主視圖種類必須跟真的會用的那個一致，否則清單會提供一個跑起來被退掉的選項。
+- **範圍常數改成 `public`**（`MinTextHeightMm`、`MaxTextHeightMm`、`MaxLegendWidthMm`、`MaxRowLineLimit`）。
+  面板與 MCP schema 都要把範圍講給使用者聽，寫死第二份數字就會出現「標籤說可以、建構式說不行」。
+  `DocumentationSettingsTests.TheRangesItDeclaresAreTheRangesItAccepts` 就是防這件事。
+- **面板先驗再組，MCP 也先驗再組**。數字範圍由 `DocumentationSettingsEditor.Number`／`Integer` 與
+  `McpToolArguments.OptionalNumber`／`OptionalInt` 擋下（都用中文講範圍）；`try/catch` 只是接住這兩層
+  不知道的規則（空白圖號前綴），而且例外原文一律接在一句中文後面，不直接當訊息。
+- **「讀取檢討結果」不做欄位驗證**（`Apply(scan)` 走 `BuildOrDefault`）。設定在這一步只影響摘要的面積
+  小數位；打錯一個字就讓「重新檢查」變成驗證錯誤，會讓使用者看不到自己的檢討結果。按下預覽／排版
+  預覽／產生圖說時才 `TryReadSettings`，訊息寫在狀態列並把 `Expander` 展開。
+- **`placements` 的試跑用同一組設定**。文字高度與圖例寬度會改變視埠大小，用預設值試跑等於叫代理對著
+  另一張圖紙決定位置。
+- **`_check` 回傳 `choices`**。代理不可能憑空猜出圖框名稱；面板有兩個下拉，代理就要有同樣的兩份清單
+  （原則 1）。`settings.legendWidthLimitMm` 同理：沒傳寬度時，那是圖例實際被排到多寬的唯一答案。
+- **`Expander` 預設收合**。八個欄位攤開會把判定行與報告擠出視窗；預設值對多數圖紙就是答案。
+
 ### 6.3 待定
 
 - ~~摘要列的理由長度上限~~ **已定案**（2026-11-01，見 §6.2.12）：**斷行，不截斷**。寬度上限由
@@ -693,9 +748,11 @@ SPEC §12.3「建立前顯示視埠位置預覽與碰撞檢查」。視窗是共
   `fire_review_document_check`、`_document_run`、`_document_get_output`。
 - ~~排版預覽視窗要把 `Article164LayoutPreviewWindow` 抽成共用（DESIGN.md §4.1 已標註）~~ **已做**
   （2026-11-01，見 §6.2.11）：共用視窗是 `SheetLayoutPreviewWindow`，舊的 164 專用視窗已刪除。
-- `DocumentationSettings` 的欄位 UI（文字高度、圖框、圖例樣板、圖號前綴、單線圖、面積小數位，加上
-  §6.2.12 新增的圖例寬度上限與每列最多行數）尚未做，面板與三個 MCP 工具一律用
-  `DocumentationSettings.Default`；做好之後 `fire_review_document_run` 與 `_document_check` 也要開對應
-  參數（原則 1）。圖框與圖例樣板的候選清單要從模型讀（`RevitTitleBlockCatalog.Options`、
-  `RevitLegendWriter.Templates`／`Availability`，都已存在），而且要在 API context（經 `Post`）。
+- ~~`DocumentationSettings` 的欄位 UI 與對應的 MCP 參數~~ **已做**（2026-11-01，見 §6.2.13）：
+  八個欄位做成共用的 `DocumentationSettingsEditor`（面板的「圖說設定」`Expander`，預設收合），
+  `fire_review_document_check` 與 `_document_run` 開同樣八個參數並回傳本次用的 `settings`，
+  `_check` 另回傳 `choices`（圖框與圖例樣板的候選清單）。候選清單由
+  `FireReviewDocumentModel.ReadChoices` 單一讀取點提供，面板經 `Post` 在 API context 讀。
+  **仍待實機驗證**：欄位與下拉在實機上一行都沒被執行過，驗證項 V-45
+  （[checklist](../../verification/checklist.md) §3.1）。
 

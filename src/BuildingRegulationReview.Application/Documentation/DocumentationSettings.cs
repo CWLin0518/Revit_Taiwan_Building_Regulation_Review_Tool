@@ -33,8 +33,11 @@ public sealed class DocumentationSettings
     /// <summary>The printed text height of the legend, in millimetres on the paper.</summary>
     public const double DefaultTextHeightMm = 2.5;
 
-    private const double MinTextHeightMm = 0.5;
-    private const double MaxTextHeightMm = 20;
+    /// <summary>The smallest printed text height a user may ask for, in millimetres on the paper.</summary>
+    public const double MinTextHeightMm = 0.5;
+
+    /// <summary>The largest printed text height a user may ask for, in millimetres on the paper.</summary>
+    public const double MaxTextHeightMm = 20;
 
     /// <summary>The prefix of the sheet number, before the storey: <c>FR-3F</c>.</summary>
     public const string DefaultSheetNumberPrefix = "FR";
@@ -48,13 +51,14 @@ public sealed class DocumentationSettings
     /// <summary>The narrowest legend worth printing, and the floor on <see cref="LegendMaxWidthMm"/>.</summary>
     public const double MinLegendWidthMm = 40;
 
-    private const double MaxLegendWidthMm = 2000;
+    /// <summary>The widest a legend may be asked for; past this it is no longer a column on a sheet.</summary>
+    public const double MaxLegendWidthMm = 2000;
 
     /// <summary>
     /// The most lines one row may be held to. Past this the setting is no longer a 版面 choice — a
     /// row that prints twenty lines has already decided the sheet.
     /// </summary>
-    private const int MaxRowLineLimit = 20;
+    public const int MaxRowLineLimit = 20;
 
     public DocumentationSettings(
         SheetLayoutTemplate? layout = null,

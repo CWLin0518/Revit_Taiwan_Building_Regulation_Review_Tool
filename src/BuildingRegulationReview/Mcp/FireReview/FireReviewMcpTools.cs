@@ -463,6 +463,101 @@ namespace BuildingRegulationReview.Mcp.FireReview
         /// </summary>
         private const int DocumentLineLimit = 20;
 
+        /// <summary>
+        /// 圖說設定 as tool parameters: the same eight fields the panel's 圖說設定 panel holds, added to
+        /// whichever tool takes them so neither adapter offers a choice the other cannot make
+        /// (原則 1). Returns the same object, for use inside <see cref="JsonSchema.Object"/>.
+        /// </summary>
+        /// <remarks>
+        /// Every parameter is optional and every default is <see cref="DocumentationSettings"/>'s
+        /// own, so a call that passes none behaves exactly as it did before these existed. The
+        /// ranges are declared here as well as checked there: a schema that states 0.5–20 is what
+        /// stops an agent from spending a call to find out.
+        /// </remarks>
+        private static JsonObject AddDocumentSettingsSchema(JsonObject properties)
+        {
+            properties["textHeightMm"] = JsonSchema.Number(
+                "圖例與圖紙上文字印在紙上的高度（公釐）。",
+                DocumentationSettings.MinTextHeightMm,
+                DocumentationSettings.MaxTextHeightMm,
+                DocumentationSettings.DefaultTextHeightMm);
+
+            properties["areaDecimals"] = JsonSchema.Integer(
+                "圖紙上所有面積統一印到幾位小數。",
+                0, ReviewValueText.MaxFixedDecimals, ReviewSummaryRow.DefaultDecimals);
+
+            properties["titleBlockTypeName"] = JsonSchema.NullableString(
+                "建立圖紙要用的圖框類型，格式是「家族名 : 類型名」；" +
+                "可選的名稱見 fire_review_document_check 的 choices.titleBlockTypeNames。" +
+                "null（預設）表示由工具挑一個，並在結果的註記裡說明用了哪一個。" +
+                "指定了但專案裡找不到時不會換成別的，會建立沒有圖框的圖紙並回報。");
+
+            properties["legendTemplateName"] = JsonSchema.NullableString(
+                "建立圖例視圖要套用的視圖樣板名稱；可選的名稱見 fire_review_document_check 的 " +
+                "choices.legendTemplateNames（已排除套不到本專案圖例的樣板）。null（預設）表示不套用視圖樣板。");
+
+            properties["includeSingleLineDiagram"] = JsonSchema.Boolean(
+                "把區劃單線圖放上圖紙（預設 true）。false 時圖紙上只有檢討平面圖與圖例。", true);
+
+            properties["sheetNumberPrefix"] = JsonSchema.String(
+                "圖號前綴，後面接樓層，例如 FR-3F。不可空白；預設 " +
+                DocumentationSettings.DefaultSheetNumberPrefix + "。");
+
+            properties["legendMaxWidthMm"] = JsonSchema.NullableNumber(
+                "圖例印在紙上最多多寬（公釐）；超過的理由會斷行，不會被截掉。" +
+                "null（預設）表示用圖框樣板在平面圖旁邊留下的欄寬，實際用到的寬度見回傳的 " +
+                "settings.legendWidthLimitMm。",
+                DocumentationSettings.MinLegendWidthMm,
+                DocumentationSettings.MaxLegendWidthMm);
+
+            properties["maxRowLines"] = JsonSchema.Integer(
+                "圖例每一列最多印幾行，超出的部分以「…（詳見檢討表）」代替。" +
+                "0（預設）表示不限行數、整段印完。",
+                0, DocumentationSettings.MaxRowLineLimit, DocumentationSettings.DefaultMaxRowLines);
+
+            return properties;
+        }
+
+        /// <summary>
+        /// The 圖說設定 a call asks for. One place for both tools, because a parameter that meant one
+        /// thing to <c>_check</c> and another to <c>_run</c> would make the check's answer about a
+        /// different sheet from the one produced.
+        /// </summary>
+        private static DocumentationSettings DocumentSettings(McpToolArguments arguments)
+        {
+            // Out-of-range numbers are refused by McpToolArguments itself, in Chinese and naming the
+            // parameter. The catch is for the rules it cannot know — a blank 圖號前綴 — and even then
+            // the exception's own English words are quoted after a Chinese sentence, never shown as
+            // the message.
+            try
+            {
+                return new DocumentationSettings(
+                    layout: null,
+                    textHeightMm: arguments.OptionalNumber(
+                        "textHeightMm",
+                        DocumentationSettings.MinTextHeightMm,
+                        DocumentationSettings.MaxTextHeightMm)
+                        ?? DocumentationSettings.DefaultTextHeightMm,
+                    areaDecimals: arguments.OptionalInt(
+                        "areaDecimals", ReviewSummaryRow.DefaultDecimals, 0, ReviewValueText.MaxFixedDecimals),
+                    titleBlockTypeName: arguments.OptionalString("titleBlockTypeName"),
+                    legendTemplateName: arguments.OptionalString("legendTemplateName"),
+                    includeSingleLineDiagram: arguments.OptionalBool("includeSingleLineDiagram", true),
+                    sheetNumberPrefix: arguments.OptionalString("sheetNumberPrefix"),
+                    legendMaxWidthMm: arguments.OptionalNumber(
+                        "legendMaxWidthMm",
+                        DocumentationSettings.MinLegendWidthMm,
+                        DocumentationSettings.MaxLegendWidthMm),
+                    maxRowLines: arguments.OptionalInt(
+                        "maxRowLines", DocumentationSettings.DefaultMaxRowLines,
+                        0, DocumentationSettings.MaxRowLineLimit));
+            }
+            catch (ArgumentException exception)
+            {
+                throw new McpToolException("圖說設定有一項不能使用，請修正參數後再試（" + exception.Message + "）。");
+            }
+        }
+
         private sealed class DocumentCheckTool : RevitMcpTool
         {
             public DocumentCheckTool(RevitMcpDispatcher dispatcher) : base(dispatcher) { }
@@ -474,13 +569,15 @@ namespace BuildingRegulationReview.Mcp.FireReview
                 "與「圖說製作」視窗開啟時相同：讀取套件最近一次的檢討結果，回傳能不能產生圖說（canIssue）、" +
                 "能不能預覽（canPreview）與不能的理由，以及圖紙會印出的檢討摘要（總狀態、各檢討項目統計、規則版本、需更新的理由）。" +
                 "沒有檢討紀錄或上次檢討未完成時不能產生也不能預覽；結果已過期時只能預覽，不能產生正式圖說。" +
+                "另外回傳 choices：這個專案可以選的圖框類型與圖例樣板名稱（相當於面板「圖說設定」的兩個下拉清單），" +
+                "以及 settings：本次參數組出來的圖說設定。" +
                 "不會建立任何視圖或圖紙。";
 
-            public override JsonObject InputSchema => JsonSchema.Object(new JsonObject
+            public override JsonObject InputSchema => JsonSchema.Object(AddDocumentSettingsSchema(new JsonObject
             {
                 ["packageId"] = PackageIdSchema(),
                 ["logLimit"] = LogLimitSchema()
-            });
+            }));
 
             // 與 fire_review_check 相同：前置掃描會把「需更新」等狀態寫回套件，所以不是 readOnly。
             public override McpToolAnnotations Annotations => McpToolAnnotations.Updates;
@@ -493,12 +590,19 @@ namespace BuildingRegulationReview.Mcp.FireReview
 
                 // acceptRuleSetUpdate 固定 false（與視窗相同）：圖說製作印的是已儲存的檢討結果，
                 // 要不要改用目前的規則版本是「開始檢討」才該問的事。
+                var settings = DocumentSettings(arguments);
                 var scan = Scan(document, package.PackageId, acceptRuleSetUpdate: false);
-                var reading = FireReviewDocumentModel.Read(scan, DocumentationSettings.Default);
+                var reading = FireReviewDocumentModel.Read(scan, settings);
 
                 var result = new JsonObject
                 {
                     ["package"] = FireReviewJson.Package(scan.Package, scan.PackageLabel),
+                    ["settings"] = FireReviewDocumentJson.Settings(settings),
+
+                    // The dropdown contents, read from the project the same way the panel reads them
+                    // when its window opens: this is where an agent finds the names it may pass to
+                    // titleBlockTypeName and legendTemplateName.
+                    ["choices"] = FireReviewDocumentJson.Choices(FireReviewDocumentModel.ReadChoices(document)),
                     ["eligibility"] = FireReviewDocumentJson.Eligibility(reading)
                 };
                 AddLog(result, LogLimit(arguments), scan.Log);
@@ -522,9 +626,11 @@ namespace BuildingRegulationReview.Mcp.FireReview
                 "dryRun 預設為 true：照常計算並回傳完整報告，結束後整批復原，模型（含新建的圖例視圖與圖紙）完全不變；" +
                 "要真的寫進模型必須明確傳 dryRun=false。" +
                 "檢討結果已過期時只能 dryRun；未完成或沒有檢討紀錄時兩者都不行，理由在 report.headline。" +
-                "placements 相當於面板的「排版預覽」：指定視埠中心位置，等於在預覽視窗裡把它拖到那裡。";
+                "placements 相當於面板的「排版預覽」：指定視埠中心位置，等於在預覽視窗裡把它拖到那裡。" +
+                "文字高度、圖框、圖例樣板等圖說設定與面板「圖說設定」同一組欄位，全部可省略（省略就是預設值）；" +
+                "可選的圖框與圖例樣板名稱見 fire_review_document_check 的 choices。";
 
-            public override JsonObject InputSchema => JsonSchema.Object(new JsonObject
+            public override JsonObject InputSchema => JsonSchema.Object(AddDocumentSettingsSchema(new JsonObject
             {
                 ["packageId"] = PackageIdSchema(),
                 ["dryRun"] = JsonSchema.Boolean(
@@ -547,7 +653,7 @@ namespace BuildingRegulationReview.Mcp.FireReview
                     "先用 dryRun 跑一次，從 produced.layout 讀圖紙尺寸與每個視埠現在的位置與大小，再決定要放哪裡；" +
                     "位置會套用在本次重新計算出來的視埠大小上，重疊與超出邊界照樣檢查，有擋下的問題就不會建立圖紙。"),
                 ["lineLimit"] = DocumentLineLimitSchema()
-            });
+            }));
 
             public override McpToolAnnotations Annotations => McpToolAnnotations.Updates;
             protected override TimeSpan RunTimeout => TimeSpan.FromMinutes(10);
@@ -561,19 +667,20 @@ namespace BuildingRegulationReview.Mcp.FireReview
                     ? SheetLayoutMode.Relayout
                     : SheetLayoutMode.KeepManualPositions;
                 var lineLimit = arguments.OptionalInt("lineLimit", DocumentLineLimit, 0, 500);
+                var settings = DocumentSettings(arguments);
 
                 var scan = Scan(document, package.PackageId, acceptRuleSetUpdate: false);
 
                 // placements 走的是面板「排版預覽」那條路：先試跑一次拿到排版（視埠大小只有算過才
                 // 知道），把代理給的中心點當成「在預覽視窗裡拖到這裡」套上去，再用這個排版真的跑。
                 // 試跑整批復原，所以這一步不會在模型留下東西。
-                var placements = Arrange(document, scan, mode, arguments);
+                var placements = Arrange(document, scan, settings, mode, arguments);
 
                 // 這裡刻意不用基底的 WithDryRun：FireReviewDocumentModel.Produce 自己有一個外層
                 // TransactionGroup，dryRun 由它復原。外面再包一層只是多一個 group，而且圖例必須先
                 // commit 才能放上圖紙，那段邏輯只在 use case 裡成立。
                 var produced = FireReviewDocumentModel.TryProduce(
-                    document, scan, DocumentationSettings.Default, mode, dryRun, placements);
+                    document, scan, settings, mode, dryRun, placements);
 
                 var report = DocumentationReport.Of(
                     produced.Blocked, produced.IsPreview, produced.Summary,
@@ -584,6 +691,7 @@ namespace BuildingRegulationReview.Mcp.FireReview
                     ["package"] = FireReviewJson.Package(scan.Package, scan.PackageLabel),
                     ["dryRun"] = dryRun,
                     ["relayout"] = mode == SheetLayoutMode.Relayout,
+                    ["settings"] = FireReviewDocumentJson.Settings(settings),
                     ["report"] = FireReviewDocumentJson.Report(report, lineLimit, includeText: false),
                     ["produced"] = FireReviewDocumentJson.Produced(produced)
                 };
@@ -609,14 +717,17 @@ namespace BuildingRegulationReview.Mcp.FireReview
             private IReadOnlyDictionary<string, SheetRegion> Arrange(
                 Document document,
                 FireReviewScan scan,
+                DocumentationSettings settings,
                 SheetLayoutMode mode,
                 McpToolArguments arguments)
             {
                 var requested = arguments.OptionalArray("placements");
                 if (requested == null || requested.Count == 0) return null;
 
+                // 同一組設定試跑：圖例多寬、文字多高都會改變視埠大小，用預設值試跑等於叫代理對著
+                // 另一張圖紙決定位置。
                 var trial = FireReviewDocumentModel.TryProduce(
-                    document, scan, DocumentationSettings.Default, mode, dryRun: true);
+                    document, scan, settings, mode, dryRun: true);
 
                 if (trial.Blocked != null)
                     throw new McpToolException("無法指定視埠位置，因為這個工作包目前做不出圖說：" + trial.Blocked);

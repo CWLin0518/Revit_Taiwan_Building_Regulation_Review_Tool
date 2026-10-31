@@ -47,6 +47,13 @@ namespace BuildingRegulationReview.FireReview
         private readonly TextBlock _status = new TextBlock
             { Foreground = MutedBrush, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
 
+        /// <summary>
+        /// 圖說設定: the shared editor for every <see cref="DocumentationSettings"/> field, collapsed
+        /// until the user wants it (DESIGN.md §4.1). The window keeps no settings of its own — what
+        /// each button runs with is read out of here at the moment it is pressed.
+        /// </summary>
+        private readonly DocumentationSettingsEditor _settings = new DocumentationSettingsEditor();
+
         private readonly CheckBox _relayout = new CheckBox
         {
             Content = "重新排版（不保留先前手動移動過的視埠位置）",
@@ -142,17 +149,16 @@ namespace BuildingRegulationReview.FireReview
             buttons.Children.Add(_status);
 
             var grid = new Grid { Margin = new Thickness(16) };
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            for (var row = 0; row < 5; row++)
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             Add(grid, _header, 0);
             Add(grid, _verdict, 1);
-            Add(grid, _relayout, 2);
-            Add(grid, buttons, 3);
-            Add(grid, _report, 4);
+            Add(grid, _settings, 2);
+            Add(grid, _relayout, 3);
+            Add(grid, buttons, 4);
+            Add(grid, _report, 5);
 
             Content = grid;
 
@@ -186,6 +192,10 @@ namespace BuildingRegulationReview.FireReview
                     return;
                 }
 
+                // The dropdowns are filled from the same request as the scan: both are reads of the
+                // model and neither may happen anywhere but here (ARCHITECTURE §6.2.13).
+                _settings.ShowChoices(FireReviewDocumentModel.ReadChoices(document));
+
                 // acceptRuleSetUpdate is false on purpose: 圖說製作 prints a stored run, and switching
                 // the project to today's rule version is 開始檢討's decision to offer, not this one's.
                 var scan = FireReviewModel.TryScan(document, _packageId, acceptRuleSetUpdate: false);
@@ -199,7 +209,7 @@ namespace BuildingRegulationReview.FireReview
             if (_busy || _scan == null || Post == null) return;
 
             var mode = _relayout.IsChecked == true ? SheetLayoutMode.Relayout : SheetLayoutMode.KeepManualPositions;
-            var settings = DocumentationSettings.Default;
+            if (!TryReadSettings(out var settings)) return;
 
             SetBusy(true, dryRun ? "正在試算圖說…" : "正在產生圖說…");
             Post(application =>
@@ -239,7 +249,7 @@ namespace BuildingRegulationReview.FireReview
             if (_busy || _scan == null || Post == null) return;
 
             var mode = _relayout.IsChecked == true ? SheetLayoutMode.Relayout : SheetLayoutMode.KeepManualPositions;
-            var settings = DocumentationSettings.Default;
+            if (!TryReadSettings(out var settings)) return;
 
             SetBusy(true, "正在試算排版…");
             Post(application =>
@@ -286,6 +296,21 @@ namespace BuildingRegulationReview.FireReview
             });
         }
 
+        /// <summary>
+        /// The 圖說設定 the user has typed, or false with the first thing wrong with them shown and the
+        /// panel opened on it. Nothing is posted to the model until they are valid, so a mistyped
+        /// field never reaches <see cref="DocumentationSettings"/>'s own range checks.
+        /// </summary>
+        private bool TryReadSettings(out DocumentationSettings settings)
+        {
+            if (_settings.TryBuild(out settings, out var error)) return true;
+
+            _settings.IsExpanded = true;
+            _status.Text = error;
+            _status.Foreground = FailBrush;
+            return false;
+        }
+
         /// <summary>What the scan found: the verdict line, and which buttons it allows.</summary>
         private void Apply(FireReviewScan scan)
         {
@@ -302,7 +327,10 @@ namespace BuildingRegulationReview.FireReview
                 return;
             }
 
-            _eligibility = FireReviewDocumentModel.Read(scan, DocumentationSettings.Default);
+            // BuildOrDefault, not TryReadSettings: a mistyped field must not turn 讀取檢討結果 into a
+            // validation error — the only thing the settings change here is how the summary's areas
+            // are rounded, and the buttons report the mistake when one is pressed.
+            _eligibility = FireReviewDocumentModel.Read(scan, _settings.BuildOrDefault());
             UpdateButtons();
 
             if (_eligibility.Blocked != null) ShowVerdict(_eligibility.Blocked, FailBrush);
@@ -362,7 +390,9 @@ namespace BuildingRegulationReview.FireReview
         {
             _busy = busy;
             _rescan.IsEnabled = !busy;
+            _settings.SetFieldsEnabled(!busy);
             _status.Text = status;
+            _status.Foreground = MutedBrush;
             UpdateButtons();
         }
 

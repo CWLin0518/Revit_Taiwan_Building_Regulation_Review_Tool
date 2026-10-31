@@ -94,6 +94,28 @@ namespace BuildingRegulationReview.FireReview
             return DocumentationEligibility.Of(scan.StoredTable, scan.PackageStaleness, settings ?? DocumentationSettings.Default);
         }
 
+        /// <summary>
+        /// What this project offers the two settings that pick something out of it — the Title Blocks
+        /// and the legend's View Templates. Reads only; opens no transaction.
+        /// </summary>
+        /// <remarks>
+        /// Here rather than in each adapter because both need the same two lists and neither may
+        /// enumerate them itself: the spelling of a Title Block's name
+        /// (<see cref="RevitTitleBlockCatalog"/>) and which templates can apply to a legend
+        /// (<see cref="RevitLegendWriter.Templates"/>) are each decided in exactly one place, and the
+        /// run resolves the chosen name through those same two classes (AGENT.md 原則 4).
+        /// </remarks>
+        public static DocumentationChoices ReadChoices(Document document)
+        {
+            if (document == null) throw new ArgumentNullException(nameof(document));
+
+            var legends = new RevitLegendWriter(document);
+            return new DocumentationChoices(
+                new RevitTitleBlockCatalog(document).Options(),
+                legends.Templates(),
+                legends.Availability());
+        }
+
         /// <summary><see cref="Produce"/>, with an unexpected exception turned into a blocked result.</summary>
         public static FireReviewDocumentResult TryProduce(
             Document document,

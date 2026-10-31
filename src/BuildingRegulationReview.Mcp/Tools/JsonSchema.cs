@@ -49,10 +49,23 @@ public static class JsonSchema
     public static JsonObject NullableInteger(string description) =>
         new() { ["type"] = new JsonArray { "integer", "null" }, ["description"] = description };
 
-    public static JsonObject NullableNumber(string description, double? minimum = null)
+    public static JsonObject Number(
+        string description, double? minimum = null, double? maximum = null, double? fallback = null)
+    {
+        var schema = new JsonObject { ["type"] = "number", ["description"] = description };
+        if (minimum.HasValue) schema["minimum"] = minimum.Value;
+        if (maximum.HasValue) schema["maximum"] = maximum.Value;
+        if (fallback.HasValue) schema["default"] = fallback.Value;
+        return schema;
+    }
+
+    /// <summary>A number, or null to leave the value the caller's own default.</summary>
+    public static JsonObject NullableNumber(
+        string description, double? minimum = null, double? maximum = null)
     {
         var schema = new JsonObject { ["type"] = new JsonArray { "number", "null" }, ["description"] = description };
         if (minimum.HasValue) schema["minimum"] = minimum.Value;
+        if (maximum.HasValue) schema["maximum"] = maximum.Value;
         return schema;
     }
 
