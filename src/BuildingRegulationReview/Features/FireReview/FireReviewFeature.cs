@@ -4,7 +4,8 @@ namespace BuildingRegulationReview.Features.FireReview
 {
     /// <summary>
     /// 建築防火檢討: the five steps that used to be five ribbon buttons, in workflow order
-    /// (docs/tools/review-panel/SPEC.md §2). Each action calls the same entry point the ribbon did.
+    /// (docs/tools/review-panel/SPEC.md §2), followed by 圖說製作, which was only ever a panel item
+    /// (原則 2). Each of the first five calls the same entry point the ribbon did.
     /// </summary>
     internal sealed class FireReviewFeature : IReviewFeature
     {
@@ -29,6 +30,9 @@ namespace BuildingRegulationReview.Features.FireReview
             new ReviewFeatureAction("review", "開始檢討",
                 "前置檢查後一次檢討防火區劃面積、構件防火時效與防火門窗，在專用檢討視圖標示未符合項目，並可定位與人工覆寫。",
                 "防火區劃檢討", FireReviewCommand.Run),
+            new ReviewFeatureAction("documentation", "圖說製作",
+                "需先完成「開始檢討」。依檢討結果產生摘要表與圖例視圖，並建立或更新這個工作包的檢討圖紙；可先「預覽」看排版與註記，預覽不會改動模型。檢討結果已過期時只能預覽。",
+                "防火檢討圖說製作", FireReviewDocumentCommand.Run),
         };
     }
 }

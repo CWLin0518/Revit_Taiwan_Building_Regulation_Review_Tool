@@ -68,27 +68,11 @@ namespace BuildingRegulationReview
             return Result.Succeeded;
         }
 
-        private static PackageChoice ChoosePackage(UIApplication application, Document document)
-        {
-            var packages = FireReviewModel.AvailablePackages(document);
-            var choices = packages.Choices;
-
-            if (choices.Count == 0)
-            {
-                TaskDialog.Show(DialogTitle, PackagePickerMessages.WithNotice(
-                    "這個專案還沒有建立 Area Plan 的檢討套件，請先執行「防火區劃設定」與「防火區劃編輯器」。",
-                    packages.HiddenNotice));
-                return null;
-            }
-
-            if (choices.Count == 1) return choices[0];
-
-            // 這個按鈕開的是檢討視窗，不是編輯器，所以用字也要是檢討的（驗證清單 C-12）。
-            var picker = new PackagePickerWindow(choices, packages.HiddenNotice,
+        // 這個按鈕開的是檢討視窗，不是編輯器，所以用字也要是檢討的（驗證清單 C-12）。
+        private static PackageChoice ChoosePackage(UIApplication application, Document document) =>
+            ReviewPackagePicker.Choose(application, document, DialogTitle,
+                "這個專案還沒有建立 Area Plan 的檢討套件，請先執行「防火區劃設定」與「防火區劃編輯器」。",
                 PackagePickerMessages.ReviewPrompt, PackagePickerMessages.ReviewAccept);
-            new WindowInteropHelper(picker).Owner = application.MainWindowHandle;
-            return picker.ShowDialog() == true ? picker.Selected : null;
-        }
 
         /// <summary>Runs the window's requests in order, in Revit's API context.</summary>
         private sealed class RequestHandler : IExternalEventHandler

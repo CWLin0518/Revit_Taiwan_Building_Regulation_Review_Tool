@@ -25,6 +25,9 @@ Ribbon 只留「開啟檢討面板」與「AI 代理 › MCP 服務」開關（M
 
 `review-items.json` 目前的 `fire-review-setup` 項目改為 `fire-review`（整個防火檢討一個項目，五個動作）。
 
+2026-11-01 追加第六個動作「圖說製作」（`FireReviewDocumentCommand`，工具 `fire-review` › 動作 6）。
+它**沒有**對應的舊 Ribbon 按鈕，從一開始就只在面板出現（原則 2），所以不在上面那張整合對照表裡。
+
 ## 3. 功能需求
 
 | 編號 | 需求 |

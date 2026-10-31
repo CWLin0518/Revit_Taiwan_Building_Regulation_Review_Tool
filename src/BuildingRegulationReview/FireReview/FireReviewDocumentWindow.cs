@@ -1,0 +1,319 @@
+using System;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Autodesk.Revit.UI;
+using BuildingRegulationReview.Application.Documentation;
+using UIApplication = Autodesk.Revit.UI.UIApplication;
+
+namespace BuildingRegulationReview.FireReview
+{
+    /// <summary>
+    /// 圖說製作 (spec 12): the one window of the panel item. It reads the package's stored run, says
+    /// whether a 圖說 may be produced from it, and runs the use case — as a preview that changes
+    /// nothing, or for real.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Modeless, like 開始檢討's window: everything that touches the model goes through
+    /// <see cref="Post"/>, which runs the handler on Revit's API context. That context is also the
+    /// WPF UI thread, so the window does not repaint while a run is under way — the status line is
+    /// set before the work is posted, not after it returns.
+    /// </para>
+    /// <para>
+    /// It decides nothing about the model. Whether the result may be issued is
+    /// <see cref="DocumentationEligibility"/>'s answer and the use case asks it again, so the greyed
+    /// out button is a convenience, not the rule (AGENT.md §3).
+    /// </para>
+    /// </remarks>
+    internal sealed class FireReviewDocumentWindow : Window
+    {
+        private static readonly Brush FailBrush = new SolidColorBrush(Color.FromRgb(0xC0, 0x39, 0x2B));
+        private static readonly Brush PendingBrush = new SolidColorBrush(Color.FromRgb(0xB8, 0x6E, 0x00));
+        private static readonly Brush PassBrush = new SolidColorBrush(Color.FromRgb(0x1E, 0x7B, 0x34));
+        private static readonly Brush MutedBrush = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66));
+        private static readonly Brush HeadingBrush = new SolidColorBrush(Color.FromRgb(0x1F, 0x4E, 0x79));
+        private static readonly Brush PanelBrush = new SolidColorBrush(Color.FromRgb(0xF7, 0xF7, 0xF7));
+
+        private readonly Guid _packageId;
+
+        private readonly TextBlock _header = new TextBlock
+            { FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+
+        private readonly TextBlock _verdict = new TextBlock
+            { FontSize = 13, Margin = new Thickness(0, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
+
+        private readonly TextBlock _status = new TextBlock
+            { Foreground = MutedBrush, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+
+        private readonly CheckBox _relayout = new CheckBox
+        {
+            Content = "重新排版（不保留先前手動移動過的視埠位置）",
+            Margin = new Thickness(0, 10, 0, 8),
+            ToolTip = "勾選後，圖紙上的視埠一律照圖框樣板重新擺放；不勾選時，先前手動移動過的視埠會留在原位。"
+        };
+
+        private readonly Button _rescan = new Button
+            { Content = "重新檢查", Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(0, 0, 6, 0) };
+
+        private readonly Button _preview = new Button
+        {
+            Content = "預覽",
+            Padding = new Thickness(10, 2, 10, 2),
+            Margin = new Thickness(0, 0, 6, 0),
+            IsEnabled = false,
+            ToolTip = "完整跑一次圖說製作並回報結果，最後整批復原；模型不會留下任何變更。"
+        };
+
+        private readonly Button _produce = new Button
+        {
+            Content = "產生圖說",
+            Padding = new Thickness(10, 2, 10, 2),
+            Margin = new Thickness(0, 0, 6, 0),
+            IsEnabled = false,
+            ToolTip = "建立或更新這個工作包的檢討圖例與圖紙，整段算一個復原步驟。"
+        };
+
+        private readonly Button _copy = new Button
+        {
+            Content = "複製結果",
+            Padding = new Thickness(10, 2, 10, 2),
+            Margin = new Thickness(0, 0, 6, 0),
+            IsEnabled = false
+        };
+
+        private readonly StackPanel _reportBody = new StackPanel { Margin = new Thickness(12, 8, 12, 12) };
+
+        private readonly ScrollViewer _report = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Background = PanelBrush
+        };
+
+        private FireReviewScan _scan;
+        private DocumentationEligibility _eligibility;
+
+        /// <summary>What 複製結果 puts on the clipboard: the report exactly as it reads.</summary>
+        private string _reportText = string.Empty;
+
+        private bool _busy;
+
+        public FireReviewDocumentWindow(Guid packageId, string packageLabel)
+        {
+            _packageId = packageId;
+
+            Title = "防火檢討圖說製作";
+            Width = 820;
+            Height = 620;
+            MinWidth = 620;
+            MinHeight = 420;
+            ShowInTaskbar = false;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+            _header.Text = string.IsNullOrWhiteSpace(packageLabel)
+                ? "防火檢討圖說製作"
+                : "防火檢討圖說製作：" + packageLabel;
+
+            _rescan.Click += (_, __) => RequestScan();
+            _preview.Click += (_, __) => RequestProduce(dryRun: true);
+            _produce.Click += (_, __) => RequestProduce(dryRun: false);
+            _copy.Click += (_, __) => CopyReport();
+
+            _report.Content = _reportBody;
+
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+            buttons.Children.Add(_rescan);
+            buttons.Children.Add(_preview);
+            buttons.Children.Add(_produce);
+            buttons.Children.Add(_copy);
+            buttons.Children.Add(_status);
+
+            var grid = new Grid { Margin = new Thickness(16) };
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            Add(grid, _header, 0);
+            Add(grid, _verdict, 1);
+            Add(grid, _relayout, 2);
+            Add(grid, buttons, 3);
+            Add(grid, _report, 4);
+
+            Content = grid;
+
+            ShowVerdict("按「重新檢查」讀取這個工作包的檢討結果。", MutedBrush);
+        }
+
+        /// <summary>
+        /// Runs the handler in Revit's API context. Set by the command that opened the window; the
+        /// window itself never touches the model.
+        /// </summary>
+        public Action<Action<UIApplication>> Post { get; set; }
+
+        /// <summary>
+        /// Reads the package's stored run and reports whether it can be documented. Called once when
+        /// the window opens and again by 重新檢查.
+        /// </summary>
+        public void RequestScan()
+        {
+            // A missing Post would leave the window 忙碌 for ever, with every button greyed out and
+            // nothing on the way to re-enable them.
+            if (_busy || Post == null) return;
+
+            SetBusy(true, "正在讀取檢討結果…");
+            Post(application =>
+            {
+                var document = application.ActiveUIDocument?.Document;
+                if (document == null)
+                {
+                    SetBusy(false, string.Empty);
+                    ShowVerdict("找不到作用中的 Revit 專案。", FailBrush);
+                    return;
+                }
+
+                // acceptRuleSetUpdate is false on purpose: 圖說製作 prints a stored run, and switching
+                // the project to today's rule version is 開始檢討's decision to offer, not this one's.
+                var scan = FireReviewModel.TryScan(document, _packageId, acceptRuleSetUpdate: false);
+                Apply(scan);
+                SetBusy(false, string.Empty);
+            });
+        }
+
+        private void RequestProduce(bool dryRun)
+        {
+            if (_busy || _scan == null || Post == null) return;
+
+            var mode = _relayout.IsChecked == true ? SheetLayoutMode.Relayout : SheetLayoutMode.KeepManualPositions;
+            var settings = DocumentationSettings.Default;
+
+            SetBusy(true, dryRun ? "正在試算圖說…" : "正在產生圖說…");
+            Post(application =>
+            {
+                var document = application.ActiveUIDocument?.Document;
+                if (document == null)
+                {
+                    SetBusy(false, string.Empty);
+                    ShowVerdict("找不到作用中的 Revit 專案，這次沒有產生圖說。", FailBrush);
+                    return;
+                }
+
+                var result = FireReviewDocumentModel.TryProduce(document, _scan, settings, mode, dryRun);
+
+                // The package now remembers its sheet and its legend views. Keeping that on the scan
+                // is what makes a second 產生圖說 update the same sheet instead of creating another
+                // one (spec 12.4「重跑不新增重複 Sheet」).
+                if (!dryRun && result.Package != null) _scan.Package = result.Package;
+
+                Apply(result);
+                SetBusy(false, string.Empty);
+            });
+        }
+
+        /// <summary>What the scan found: the verdict line, and which buttons it allows.</summary>
+        private void Apply(FireReviewScan scan)
+        {
+            _scan = scan;
+            _reportBody.Children.Clear();
+            _reportText = string.Empty;
+            _copy.IsEnabled = false;
+
+            if (scan == null || scan.Failure != null)
+            {
+                _eligibility = null;
+                ShowVerdict(scan?.Failure ?? "讀取檢討結果失敗。", FailBrush);
+                UpdateButtons();
+                return;
+            }
+
+            _eligibility = FireReviewDocumentModel.Read(scan, DocumentationSettings.Default);
+            UpdateButtons();
+
+            if (_eligibility.Blocked != null) ShowVerdict(_eligibility.Blocked, FailBrush);
+            else if (_eligibility.StaleBlock != null) ShowVerdict(_eligibility.StaleBlock, PendingBrush);
+            else ShowVerdict("這個工作包的檢討結果可以產生圖說：" + _eligibility.Summary, PassBrush);
+        }
+
+        /// <summary>What the run did, as the shared report reads it.</summary>
+        private void Apply(FireReviewDocumentResult result)
+        {
+            var report = DocumentationReport.Of(
+                result.Blocked, result.IsPreview, result.Summary, result.Sheet, result.Notes, result.Layout, result.Saved);
+
+            _reportText = report.Text;
+            _copy.IsEnabled = true;
+
+            ShowVerdict(report.Headline, report.IsBlocked ? FailBrush : report.IsPreview ? PendingBrush : PassBrush);
+
+            _reportBody.Children.Clear();
+            foreach (var section in report.Sections)
+            {
+                _reportBody.Children.Add(new TextBlock
+                {
+                    Text = section.Title,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = HeadingBrush,
+                    Margin = new Thickness(0, 10, 0, 2),
+                    TextWrapping = TextWrapping.Wrap
+                });
+
+                foreach (var line in section.Lines)
+                {
+                    _reportBody.Children.Add(new TextBlock
+                    {
+                        Text = "・" + line,
+                        Margin = new Thickness(8, 1, 0, 1),
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                }
+            }
+        }
+
+        private void UpdateButtons()
+        {
+            _preview.IsEnabled = !_busy && _eligibility != null && _eligibility.CanPreview;
+
+            // 過期 may be previewed but not issued (spec 12.4): the preview writes nothing, and it is
+            // the only way to see which lines carry 〔需更新〕 before re-running the review.
+            _produce.IsEnabled = !_busy && _eligibility != null && _eligibility.CanIssue;
+        }
+
+        private void SetBusy(bool busy, string status)
+        {
+            _busy = busy;
+            _rescan.IsEnabled = !busy;
+            _status.Text = status;
+            UpdateButtons();
+        }
+
+        private void ShowVerdict(string text, Brush brush)
+        {
+            _verdict.Text = text;
+            _verdict.Foreground = brush;
+        }
+
+        private void CopyReport()
+        {
+            if (string.IsNullOrEmpty(_reportText)) return;
+
+            try
+            {
+                Clipboard.SetText(_reportText);
+                _status.Text = "已複製結果。";
+            }
+            catch (Exception exception)
+            {
+                // Another process can own the clipboard; that is not worth a dialog.
+                _status.Text = "複製失敗：" + exception.Message;
+            }
+        }
+
+        private static void Add(Grid grid, UIElement element, int row)
+        {
+            Grid.SetRow(element, row);
+            grid.Children.Add(element);
+        }
+    }
+}

@@ -126,6 +126,8 @@ namespace BuildingRegulationReview.RegionEditor
         internal const string EditorAccept = "開啟編輯器";
         internal const string ReviewPrompt = "要檢討哪一個 Area Plan 的防火區劃？";
         internal const string ReviewAccept = "開啟檢討";
+        internal const string DocumentPrompt = "要為哪一個 Area Plan 的防火區劃製作圖說？";
+        internal const string DocumentAccept = "開啟圖說製作";
     }
 
     /// <summary>

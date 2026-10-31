@@ -99,6 +99,7 @@
 | 工具目錄資料 | `Data/review-items.json`、`ReviewItem` | 面板的項目、法條、說明 |
 | 工具註冊與派送 | `Features/IReviewFeature`、`ReviewFeatureAction`、`ReviewFeatureRegistry`、`ExternalEvents/ReviewExternalEventDispatcher` | 宣告工具的有序動作；面板動作 → API context |
 | 套件選擇視窗 | `RegionEditor/RegionEditorDialogs.cs` 的 `PackagePickerWindow`（文字可由建構式參數覆寫） | 選擇要處理的 Area Plan／檢討套件 |
+| 套件選擇流程 | `FireReview/ReviewPackagePicker.Choose`（問句、按鈕字、「沒有套件時該先做什麼」都由呼叫端傳） | 面板項目要套件時唯一的問法：Area Plan 已被刪除的套件排除並說明、只有一個就不問、完全沒有就給一句指向前一步的訊息。編輯器、檢討、圖說製作三個項目共用 |
 | 文字輸入、色彩選擇 | 同上的 `TextPromptWindow`、`ZoneColorPickerWindow` | 簡單輸入對話框 |
 | 檢討結果視窗 | `FireReview/FireReviewWindow.cs` | 前置檢查、進度／取消、檢討表、明細、覆寫、日誌；新工具的結果視窗以它為範本 |
 | 人工覆寫對話框 | `FireReview/FireReviewOverrideDialog.cs` | 覆寫原因與註解 |
@@ -123,6 +124,7 @@
 | 圖例視圖的樣板與重跑更新 | `Application/Documentation/LegendTemplateChoice`、`LegendContent`、`LegendUpdatePlan` | 指名的 View Template 找不到就退用預設並明確警告、專案沒有圖例視圖時退用繪圖視圖、重跑靠 UniqueId 找既有圖例並比對內容輸出 Create／Update／Unchanged／Remove（別的圖紙上的多餘圖例改回報不刪） |
 | 圖紙與視埠的重跑更新 | `Application/Documentation/SheetAssemblyPlan`、`SheetStep`、`ViewportStep`、`ExistingSheet`、`ExistingViewport` | 重跑不新增重複圖紙：工作包記錄說「是哪一張」、受管理標記說「是不是本工具的」，沒有標記就不改寫而另建並回報；視埠靠「它顯示的視圖 UniqueId」對上 slot，位置由 `SheetLayout.Arrange` 決定（保留人工位置），只刪自己的視埠、別人的視埠擋到路時回報不動 |
 | 寫回前就要說的話 | `Application/Documentation/DocumentationNotes` | 還沒有計畫（因此還沒有結果 Builder）的階段怎麼對使用者說話：量紙張、讀回既有內容時的註記與需人工處理項，一路帶著走再交給結果的 `carried`；另含訊息裡長名單的截短（`Abbreviate`）。任何「先探查、後才建得出計畫」的寫回流程都可沿用 |
+| 圖說結果的呈現 | `Application/Documentation/DocumentationReport`、`DocumentationReportSection` | 一次圖說製作給人看的樣子：一行標題＋模型變更／檢討摘要／圖紙排版／註記／需人工處理／逐項結果六塊。面板項目與 MCP 工具共用這一份用字（原則 1）。被擋下的理由優先於圖紙摘要；同一句話只出現一次，但只有一個階段知道的話一定出現 |
 | 檢討套件 | `Domain/ReviewPackages/ReviewPackage`、`IReviewPackageRepository` | 來源視圖與衍生視圖的關聯、狀態 |
 | 工具產生元素的標記與命名 | `Revit/WriteBack/ManagedElementMark`、`ReviewOutputNaming` | 重跑時找回自己建立的元素，不碰使用者的 |
 | 結果型別與錯誤 | `Domain/Common/Result`、`Error`、`Diagnostics/ReviewErrorCode`、`ReviewLog` | 預期內失敗、錯誤碼、日誌 |

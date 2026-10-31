@@ -89,6 +89,8 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `DocumentationEligibility` | `DocumentationEligibility.cs` | SPEC §12.4 的過期防護：沒有已完成紀錄＝連預覽都不行、過期＝只能預覽、現行＝可以出圖；拒絕的理由用摘要自己的字（P4-T05） |
 | `ReviewSheetSlots` | `ReviewSheetSlots.cs` | 圖紙的三個 slot key（`plan`、`legend`、`diagram`）。會被寫進視埠的位置記錄，所以逐字固定（P4-T05） |
 | `FireReviewDocumentModel`、`FireReviewDocumentResult` | `src/BuildingRegulationReview/FireReview/FireReviewDocumentModel.cs` | 圖說的 use case（外掛專案，吃 `Document`、不碰 WPF）：`Read`（能不能出圖，不開交易）、`Produce`／`TryProduce`（外層 `TransactionGroup` 底下建圖例→量紙張→讀回圖紙→排版→組裝→回寫工作包，`dryRun` 整批復原）（P4-T05，§6.2.8） |
+| `DocumentationReport`、`DocumentationReportSection` | `DocumentationReport.cs` | 一次圖說製作給人看的樣子：一行標題＋六塊（模型變更／檢討摘要／圖紙排版／註記／需人工處理／逐項結果）。面板項目與 MCP 工具共用；被擋的理由優先於圖紙摘要，同一句話只出現一次但只有一個階段知道的話一定出現（P4-T05，§6.2.9） |
+| `FireReviewDocumentWindow`、`FireReviewDocumentCommand`、`ReviewPackagePicker` | `src/BuildingRegulationReview/FireReview/`、`src/BuildingRegulationReview/FireReviewDocumentCommand.cs` | 面板項目「圖說製作」：無模式視窗（掃描／預覽／產生都經一個 `ExternalEvent`）、面板進入點、三個面板項目共用的套件選擇流程（P4-T05，§6.2.9） |
 
 檔案欄的相對路徑以 `src/BuildingRegulationReview.Application/Documentation/` 為基準；標 `Revit/` 開頭的兩個
 類別在 Revit Adapter 專案（`src/BuildingRegulationReview.Revit/Documentation/`），是這一節唯一參考 Revit API 的程式。
@@ -516,6 +518,41 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 - **圖說與檢討讀的是同一次掃描**（`FireReviewScan`）。另讀一次模型就可能跟使用者眼前的檢討表不一致；
   `FireReviewScan` 為此多帶一個 `PackageStaleness`（`Scan` 本來就算過，只是沒有留下來），
   讓摘要能同時說出紀錄自己的過期理由與工作包的。
+
+#### 6.2.9 面板項目「圖說製作」與結果呈現（P4-T05）
+
+面板項目是 `FireReviewFeature` 的第六個動作 `documentation`（SPEC §12.3、原則 2：只在檢討面板出現，
+不往 Ribbon 加按鈕）→ `FireReviewDocumentCommand` → 無模式的 `FireReview/FireReviewDocumentWindow`。
+
+- **視窗照「開始檢討」的 `Post` 模式**：視窗本身不碰模型，掃描、預覽、產生都包成
+  `Action<UIApplication>` 交給一個 `ExternalEvent`（原則 3）。那個 context 同時是 WPF 的 UI 執行緒，
+  所以狀態字是在**送出工作之前**就設好的，不是等它回來才設——跑的時候視窗根本不會重畫。
+- **掃描用 `acceptRuleSetUpdate: false`**。圖說印的是既存的檢討紀錄；要不要把專案改用今天的規則版本，
+  是「開始檢討」該問的事（它問的時候會把舊結果與人工覆寫標成需更新），不是按「圖說製作」的副作用。
+- **正式產生後把 `result.Package` 寫回 `_scan.Package`**。工作包這時才記得自己的圖紙與圖例 id；
+  不寫回去的話，第二次按「產生圖說」用的還是那份「還沒有圖紙」的工作包，於是**再建一張**圖紙，
+  正好違反 SPEC §12.4「重跑不新增重複 Sheet」。`dryRun` 不寫回（預覽建的東西馬上被復原）。
+- **三態直接畫成按鈕狀態**：`DocumentationEligibility.CanPreview` → 「預覽」，`CanIssue` →
+  「產生圖說」。灰掉只是方便，規則仍在 use case 裡（`Produce` 會再問一次），UI 不做判定（AGENT §3）。
+- **結果呈現抽成 `Application/Documentation/DocumentationReport`**，面板與 `fire_review_document_*`
+  共用同一份用字（原則 1），而且放在測得到的層：
+  - 一行標題（`Headline`）＋六塊（模型變更／檢討摘要／圖紙排版／註記／需人工處理／逐項結果），
+    空的塊不顯示。
+  - **被擋下的理由優先於圖紙摘要**。use case 的 catch 路徑會同時留下 `Sheet` 與 `Blocked`
+    （`Assemble` 回來之後、回寫工作包時才丟例外，整批復原），這時印「建立圖紙與視埠 3 項」
+    等於告訴使用者有一張已經不存在的圖紙。
+  - **一句話只出現一次，但只有一個階段知道的話一定出現**。`SheetAssemblyResult.Builder` 在建構時
+    *複製* 傳進去的 `DocumentationNotes`，所以：組裝前說的話在結果與 notes **兩邊都有**（要去重）、
+    組裝之後說的話**只在 notes**（要合併進來）、整批被擋在組裝之前時**只有 notes**（唯一出口）。
+    這三種情形各有測試，反向驗證過。
+  - **排版問題自成一塊，並從「註記」裡排除**。計畫的 `Layout.Issues` 本來就被灌進
+    `SheetAssemblyResult.Notes`，不排除就會同一句出現兩次；必須處理的重疊也該在使用者找得到的標題下。
+- **選套件的流程抽成 `FireReview/ReviewPackagePicker.Choose`**（原則 4，DESIGN §4.1）。問句、按鈕字、
+  「沒有套件時該先做什麼」由呼叫端傳（驗證清單 C-12），行為則統一：Area Plan 已被刪除的套件排除並
+  說明、只有一個就不問、完全沒有就給一句指向前一步的訊息。編輯器與檢討兩個既有呼叫端一併改用它，
+  編輯器的標籤因此也會退用來源樓層平面名稱（原本只會退成 GUID）。
+- **欄位 UI（文字高度、圖框、圖號前綴、單線圖）還沒做**，目前一律 `DocumentationSettings.Default`；
+  只有「重新排版」（`SheetLayoutMode`）有勾選框。欄位與排版預覽視窗一起做（見 §6.3）。
 
 ### 6.3 待定
 
