@@ -65,6 +65,16 @@ public sealed class SheetSlotRequest
         bool isOptional = false)
     {
         if (string.IsNullOrWhiteSpace(key)) throw new ArgumentException("A slot needs a key.", nameof(key));
+
+        // Refused here rather than by ViewportPlacementSignature.Format, which is reached inside the
+        // assembly transaction: a key that cannot be recorded would lay out and preview perfectly and
+        // then roll the whole run back, with Format's developer message shown to the user as the
+        // reason. The key is made long before any of that, so this is where it can be rejected.
+        if (key.IndexOf(ViewportPlacementSignature.Separator) >= 0)
+            throw new ArgumentException(
+                $"A slot key cannot contain '{ViewportPlacementSignature.Separator}', which divides the fields of a placement record.",
+                nameof(key));
+
         if (!Enum.IsDefined(typeof(SheetSlotKind), kind)) throw new ArgumentOutOfRangeException(nameof(kind));
         if (minWidthMm < 0 || double.IsNaN(minWidthMm) || double.IsInfinity(minWidthMm))
             throw new ArgumentOutOfRangeException(nameof(minWidthMm), "A minimum width cannot be negative.");

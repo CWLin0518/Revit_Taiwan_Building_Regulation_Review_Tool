@@ -123,7 +123,7 @@ public sealed class ReviewPackage
     /// Records the sheet the 圖說 is assembled on (spec 12.3). Found by UniqueId on every later run
     /// for the same reason the Drafting View is: a sheet the user renamed or renumbered is still
     /// this package's sheet, and the next run updates it instead of adding a second
-    /// (spec 12.4「重跑不新增重複 Sheet」).
+    /// (spec 12.4「每個有效工作包可產生或更新一張 Sheet」).
     /// </summary>
     public ReviewPackage WithSheet(string sheetUniqueId, DateTime? updatedAtUtc = null)
     {

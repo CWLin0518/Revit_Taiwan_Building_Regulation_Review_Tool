@@ -167,4 +167,30 @@ public sealed class ViewportPlacementSignatureTests
                 300),
             "超過容差才算移動");
     }
+
+    [Fact]
+    public void A_slot_key_that_cannot_be_recorded_is_refused_where_the_key_is_made()
+    {
+        // The separator divides the record's fields, so a key containing it has no record. Refused by
+        // the slot request, which is built while the layout is: left to Format, the run would lay
+        // out, preview and plan without complaint and then throw inside the assembly transaction,
+        // rolling everything back with a developer's English sentence shown as the reason.
+        var exception = Assert.Throws<ArgumentException>(() => new SheetSlotRequest(
+            "legend" + ViewportPlacementSignature.Separator + "colors",
+            SheetSlotKind.Legend));
+
+        Assert.Equal("key", exception.ParamName);
+
+        // The same rule, still enforced at the far end: Format is the reason the rule exists.
+        Assert.Throws<ArgumentException>(() => ViewportPlacementSignature.Format("legend/colors", 0, 0));
+
+        // And a key that can be recorded round-trips through a slot request untouched.
+        var slot = new SheetSlotRequest("legend.summary", SheetSlotKind.Legend);
+        Assert.True(ViewportPlacementSignature.TryParse(
+            ViewportPlacementSignature.Format(slot.Key, 120, 80),
+            out var readBack,
+            out _,
+            out _));
+        Assert.Equal("legend.summary", readBack);
+    }
 }

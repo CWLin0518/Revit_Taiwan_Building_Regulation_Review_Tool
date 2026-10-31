@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Linq;
 using Autodesk.Revit.DB;
@@ -26,13 +25,11 @@ internal sealed class SheetReadback
     internal SheetReadback(
         ViewSheet? sheet,
         ExistingSheet? existing,
-        IReadOnlyDictionary<string, SheetRegion> manualRegions,
-        IEnumerable<string> notes)
+        IReadOnlyDictionary<string, SheetRegion> manualRegions)
     {
         Sheet = sheet;
         Existing = existing;
         ManualRegions = manualRegions;
-        Notes = new ReadOnlyCollection<string>(notes.ToList());
     }
 
     /// <summary>The sheet, or null when the package has none in the project any more.</summary>
@@ -52,19 +49,30 @@ internal sealed class SheetReadback
     /// </summary>
     public IReadOnlyDictionary<string, SheetRegion> ManualRegions { get; }
 
-    /// <summary>What the read had to say: positions it kept without knowing who chose them.</summary>
-    public IReadOnlyList<string> Notes { get; }
+    /// <summary>
+    /// The sheet this run may actually put its viewports on: the one that was found, but only when
+    /// it carries the tool's mark. A sheet the package's record points at but that is not the tool's
+    /// is left alone and a new one is built instead (<see cref="SheetAssemblyPlan.Build"/>), so
+    /// anything read off it — where a viewport sits, whether Revit would place a view on it — is
+    /// about a sheet this run is not going to touch.
+    /// </summary>
+    /// <remarks>
+    /// Here rather than at the call site because every caller would otherwise have to remember the
+    /// same rule, and forgetting it is silent: <see cref="Inspect"/> would call a view already on
+    /// somebody else's sheet「already on ours」and report nothing, and the run would build a sheet
+    /// with every viewport failing.
+    /// </remarks>
+    public ViewSheet? ReusableSheet => Existing is not null && Existing.IsManaged ? Sheet : null;
 
     public static SheetReadback None => new SheetReadback(
         null,
         null,
-        new Dictionary<string, SheetRegion>(StringComparer.Ordinal),
-        Array.Empty<string>());
+        new Dictionary<string, SheetRegion>(StringComparer.Ordinal));
 }
 
 /// <summary>
 /// Builds the 圖說 sheet in Revit: finds the package's sheet, reads back what is on it, and carries
-/// out a <see cref="SheetAssemblyPlan"/> (spec 12.3, spec 12.4「重跑不新增重複 Sheet」).
+/// out a <see cref="SheetAssemblyPlan"/> (spec 12.3, spec 12.4「每個有效工作包可產生或更新一張 Sheet」).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -110,17 +118,30 @@ internal sealed class RevitSheetWriter
     /// instead of building a second one (ARCHITECTURE §6.2.4).
     /// </param>
     /// <param name="viewsBySlotKey">
-    /// Which view this run means to put in which slot. Used only to name the slot of a viewport
-    /// whose placement record is missing or unreadable: without it such a viewport's position could
-    /// not be kept, and the run would move something the user may well have placed.
+    /// Which view this run means to put in which slot. Required, not optional: it is the only thing
+    /// that says which slot a viewport on the sheet belongs to this time round, and without it
+    /// <see cref="SheetReadback.ManualRegions"/> comes back empty — so every position the user
+    /// arranged would be rearranged, which is the one way of being wrong that loses work
+    /// (<see cref="ViewportPlacementSignature"/>).
     /// </param>
-    public SheetReadback Read(ReviewPackage package, IReadOnlyDictionary<string, ElementId>? viewsBySlotKey = null)
+    /// <param name="notes">
+    /// Where the read says what it kept without knowing who chose it. Taken as a parameter because
+    /// this runs before there is a plan, and therefore before there is a
+    /// <see cref="SheetAssemblyResult.Builder"/> to say it to (<see cref="DocumentationNotes"/>).
+    /// </param>
+    public SheetReadback Read(
+        ReviewPackage package,
+        IReadOnlyDictionary<string, ElementId> viewsBySlotKey,
+        DocumentationNotes notes)
     {
         if (package is null) throw new ArgumentNullException(nameof(package));
+        if (viewsBySlotKey is null) throw new ArgumentNullException(nameof(viewsBySlotKey));
+        if (notes is null) throw new ArgumentNullException(nameof(notes));
 
         var sheet = Resolve(package.SheetUniqueId) ?? Owned(package.PackageId);
         if (sheet is null) return SheetReadback.None;
 
+        var sheetIsOurs = IsOurs(sheet, package.PackageId, out _);
         var slotsByView = SlotsByViewUniqueId(viewsBySlotKey);
         var viewports = new List<ExistingViewport>();
         var manual = new Dictionary<string, SheetRegion>(StringComparer.Ordinal);
@@ -134,31 +155,37 @@ internal sealed class RevitSheetWriter
             var ours = IsOurs(viewport, package.PackageId, out var signature);
             viewports.Add(new ExistingViewport(view.UniqueId, view.Name, region, ours));
 
-            if (!ViewportPlacementSignature.IsManualPosition(signature, region.CenterXMm, region.CenterYMm)) continue;
+            // Positions are only carried over from a sheet this run will reuse. A sheet without the
+            // tool's mark is not rewritten — the plan builds a new one — so arranging the new
+            // sheet's content around where things sit on somebody else's drawing would be laying out
+            // against a sheet nobody asked about (SheetReadback.ReusableSheet).
+            if (!sheetIsOurs) continue;
 
-            // Where the tool left it is known only from the record it wrote. A viewport with a
-            // readable record that no longer matches was moved; one with no record at all may have
-            // been, so its position is kept and said out loud rather than quietly overruled.
-            if (ViewportPlacementSignature.TryParse(signature, out var slotKey, out _, out _))
-            {
-                manual[slotKey] = region;
-            }
-            else if (slotsByView.TryGetValue(view.UniqueId, out var slotFromThisRun))
-            {
-                manual[slotFromThisRun] = region;
-                unrecorded.Add(view.Name);
-            }
+            // The slot is this run's, never the record's. The record says where the tool last put
+            // this view and under which slot key, which answers「was it moved」; which slot it is in
+            // now is only knowable from this run's own layout, and keying by the record would pin a
+            // slot to the position of a viewport that has since been given a different slot — or
+            // deleted.
+            if (!slotsByView.TryGetValue(view.UniqueId, out var slotKey)) continue;
+
+            var recorded = ViewportPlacementSignature.TryParse(signature, out _, out _, out _);
+            if (recorded && !ViewportPlacementSignature.IsManualPosition(signature, region.CenterXMm, region.CenterYMm))
+                continue;
+
+            manual[slotKey] = region;
+            if (!recorded) unrecorded.Add(view.Name);
         }
 
-        var notes = new List<string>();
         if (unrecorded.Count > 0)
         {
-            notes.Add(string.Format(
+            notes.Note(string.Format(
                 CultureInfo.InvariantCulture,
                 "圖紙上有 {0} 個視埠（{1}）沒有本工具的位置記錄，本次沿用它們現在的位置。若要讓工具重新安排，請選「重新排版」。",
                 unrecorded.Count,
-                string.Join("、", unrecorded)));
+                DocumentationNotes.Abbreviate(unrecorded)));
         }
+
+        var titleBlock = _titleBlocks.OnSheet(sheet);
 
         return new SheetReadback(
             sheet,
@@ -166,11 +193,11 @@ internal sealed class RevitSheetWriter
                 sheet.UniqueId,
                 sheet.Name,
                 sheet.SheetNumber,
-                IsOurs(sheet, package.PackageId, out _),
-                _titleBlocks.NameOn(sheet),
-                viewports),
-            manual,
-            notes);
+                sheetIsOurs,
+                titleBlock.Name,
+                viewports,
+                titleBlock.Count),
+            manual);
     }
 
     /// <summary>
@@ -184,22 +211,34 @@ internal sealed class RevitSheetWriter
     /// question is asked that way round rather than by counting sheets: a Legend may be placed on
     /// any number of sheets, so「already on another sheet」is not an error for one.
     /// </remarks>
+    /// <param name="readback">
+    /// What <see cref="Read"/> found. The sheet the questions are asked against is
+    /// <see cref="SheetReadback.ReusableSheet"/>, not <see cref="SheetReadback.Sheet"/>: a sheet
+    /// without the tool's mark is one the plan will replace with a new one, so a view sitting on it
+    /// is a view on <em>another</em> sheet and has to be reported as one.
+    /// </param>
     public IReadOnlyList<SheetLayoutIssue> Inspect(
         SheetLayout layout,
-        IReadOnlyDictionary<string, ElementId>? viewsBySlotKey,
-        ViewSheet? ownSheet)
+        IReadOnlyDictionary<string, ElementId> viewsBySlotKey,
+        SheetReadback readback)
     {
         if (layout is null) throw new ArgumentNullException(nameof(layout));
+        if (viewsBySlotKey is null) throw new ArgumentNullException(nameof(viewsBySlotKey));
+        if (readback is null) throw new ArgumentNullException(nameof(readback));
 
         var issues = new List<SheetLayoutIssue>();
-        if (viewsBySlotKey is null) return issues;
+        var ownSheet = readback.ReusableSheet;
+
+        // One pass over the project's viewports, not one per slot: the question is asked of every
+        // slot and the answer comes from the same collector each time.
+        var holdersByView = SheetsByViewId();
 
         foreach (var slot in layout.Slots)
         {
             if (!viewsBySlotKey.TryGetValue(slot.Key, out var viewId) || viewId == ElementId.InvalidElementId) continue;
             if (!(_document.GetElement(viewId) is View view)) continue;
 
-            var holders = SheetsHolding(viewId).ToList();
+            var holders = holdersByView.TryGetValue(viewId, out var found) ? found : new List<ElementId>();
             var elsewhere = holders.Where(id => ownSheet is null || id != ownSheet.Id).ToList();
             var onOwnSheet = ownSheet is not null && holders.Contains(ownSheet.Id);
 
@@ -241,25 +280,33 @@ internal sealed class RevitSheetWriter
     /// The view to put in each slot. A step whose view this same run created arrives with no
     /// UniqueId, and this is where it is filled in.
     /// </param>
-    /// <param name="existingSheet">
-    /// <see cref="SheetReadback.Sheet"/>, so the sheet is not looked up twice; null is fine — an
-    /// update step carries the UniqueId to find it by.
+    /// <param name="readback">
+    /// What <see cref="Read"/> found, so the sheet is not looked up twice;
+    /// <see cref="SheetReadback.ReusableSheet"/> is the only sheet an update step is allowed to
+    /// reuse. Null is fine — an update step carries the UniqueId to find it by.
+    /// </param>
+    /// <param name="carried">
+    /// What measuring the paper and reading the sheet had to say
+    /// (<see cref="DocumentationNotes"/>). Those steps run before a plan can be built, so the result
+    /// is the first place their notes can appear and this is the only way in; left out, the user is
+    /// never told which paper size the run fell back to or whose viewport positions it kept.
     /// </param>
     public SheetAssemblyResult Assemble(
         SheetAssemblyPlan plan,
         Guid packageId,
         SheetTitleBlockChoice? titleBlock,
         IReadOnlyDictionary<string, ElementId>? viewsBySlotKey = null,
-        ViewSheet? existingSheet = null,
+        SheetReadback? readback = null,
+        DocumentationNotes? carried = null,
         bool dryRun = false)
     {
         if (plan is null) throw new ArgumentNullException(nameof(plan));
 
-        var log = new SheetAssemblyResult.Builder(packageId, plan);
+        var log = new SheetAssemblyResult.Builder(packageId, plan, carried);
         if (titleBlock is not null) foreach (var warning in titleBlock.Warnings) log.Manual(warning);
 
         if (plan.BlockedByLayout)
-            return log.Stopped("圖紙排版有必須先處理的問題，詳見上面的排版問題清單");
+            return log.Stopped("圖紙排版有必須先處理的問題，詳見下面的排版問題清單");
 
         var views = viewsBySlotKey ?? new Dictionary<string, ElementId>(StringComparer.Ordinal);
 
@@ -272,7 +319,7 @@ internal sealed class RevitSheetWriter
                 using (var transaction = new Transaction(_document, "建立或更新圖說圖紙"))
                 {
                     transaction.Start();
-                    sheet = EnsureSheet(plan, packageId, titleBlock, existingSheet, log);
+                    sheet = EnsureSheet(plan, packageId, titleBlock, readback?.ReusableSheet, log);
                     if (sheet is null)
                     {
                         transaction.RollBack();
@@ -312,7 +359,13 @@ internal sealed class RevitSheetWriter
             catch (Exception exception)
             {
                 if (group.GetStatus() == TransactionStatus.Started) group.RollBack();
-                return log.RolledBack(exception.Message);
+
+                // The user gets a sentence about their model; the exception's own text is a
+                // developer's and goes in a note, where the log keeps it for diagnosis without it
+                // becoming the headline of a failed run (spec 14「UI 顯示使用者可理解的訊息，技術
+                // 堆疊僅寫入本機日誌」).
+                log.Note("技術細節：" + exception.GetType().Name + "：" + exception.Message);
+                return log.RolledBack("組裝圖說圖紙時發生未預期的錯誤");
             }
         }
 
@@ -354,7 +407,7 @@ internal sealed class RevitSheetWriter
             return sheet;
         }
 
-        var symbol = titleBlock is null ? null : _titleBlocks.Resolve(titleBlock, log);
+        var symbol = titleBlock is null ? null : _titleBlocks.Resolve(titleBlock, log.Said);
 
         try
         {
@@ -533,12 +586,16 @@ internal sealed class RevitSheetWriter
     /// Marks the viewport as the tool's and records where the tool put it, which is what lets the
     /// next run tell its own placement from a position somebody moved (spec 12.3).
     /// </summary>
+    /// <remarks>
+    /// Only reached from <see cref="Place"/> and <see cref="Move"/>, whose steps are 新增 and 更新,
+    /// and <see cref="ViewportStep"/>'s own constructor guarantees both carry a slot key. So the key
+    /// is read without a fallback: a null here would be a step built wrong, not a viewport without a
+    /// slot, and writing an empty record for it would quietly cost the user their position next run.
+    /// </remarks>
     private static void Record(Viewport viewport, ViewportStep step, Guid packageId) => ManagedElementMark.Write(
         viewport,
         Key(packageId),
-        step.SlotKey is null
-            ? string.Empty
-            : ViewportPlacementSignature.Format(step.SlotKey, step.CenterXMm, step.CenterYMm));
+        ViewportPlacementSignature.Format(step.SlotKey!, step.CenterXMm, step.CenterYMm));
 
     // ---- helpers ------------------------------------------------------------------------------
 
@@ -549,11 +606,25 @@ internal sealed class RevitSheetWriter
     /// kind is checked, not just the package: a package marks several kinds of thing and only the
     /// sheet's own mark says「this is part of the 圖說 sheet」.
     /// </summary>
-    private static bool IsOurs(Element element, Guid packageId, out string signature) =>
-        ManagedElementMark.TryRead(element, out var token, out signature) &&
-        ManagedOutputKey.TryParse(token, out var key) &&
-        key.PackageId == packageId &&
-        key.Kind == ManagedOutputKind.Sheet;
+    /// <param name="signature">
+    /// The mark's signature, and empty whenever the answer is false — including when the element
+    /// carries somebody else's perfectly readable mark. <see cref="ManagedElementMark.TryRead"/>
+    /// reads the signature beside any token it finds, so returning it here regardless of whose it is
+    /// would let another package's placement record be read as this package's, and the viewport
+    /// moved onto a position chosen for a different sheet. A signature only means anything together
+    /// with the key that says whose it is.
+    /// </param>
+    private static bool IsOurs(Element element, Guid packageId, out string signature)
+    {
+        signature = string.Empty;
+
+        if (!ManagedElementMark.TryRead(element, out var token, out var read)) return false;
+        if (!ManagedOutputKey.TryParse(token, out var key)) return false;
+        if (key.PackageId != packageId || key.Kind != ManagedOutputKind.Sheet) return false;
+
+        signature = read;
+        return true;
+    }
 
     private ViewSheet? Resolve(string? uniqueId)
     {
@@ -644,13 +715,30 @@ internal sealed class RevitSheetWriter
         return map;
     }
 
-    private IEnumerable<ElementId> SheetsHolding(ElementId viewId) => new FilteredElementCollector(_document)
-        .OfClass(typeof(Viewport))
-        .Cast<Viewport>()
-        .Where(viewport => viewport.ViewId == viewId)
-        .Select(viewport => viewport.SheetId)
-        .Where(id => id != ElementId.InvalidElementId)
-        .Distinct();
+    /// <summary>
+    /// Which sheets hold each view, from one pass over the project's viewports. Built once per
+    /// <see cref="Inspect"/> rather than per slot, which asked the whole project the same question
+    /// as many times as there were slots.
+    /// </summary>
+    private Dictionary<ElementId, List<ElementId>> SheetsByViewId()
+    {
+        var map = new Dictionary<ElementId, List<ElementId>>();
+
+        foreach (var viewport in new FilteredElementCollector(_document).OfClass(typeof(Viewport)).Cast<Viewport>())
+        {
+            if (viewport.SheetId == ElementId.InvalidElementId) continue;
+
+            if (!map.TryGetValue(viewport.ViewId, out var sheets))
+            {
+                sheets = new List<ElementId>();
+                map[viewport.ViewId] = sheets;
+            }
+
+            if (!sheets.Contains(viewport.SheetId)) sheets.Add(viewport.SheetId);
+        }
+
+        return map;
+    }
 
     /// <summary>
     /// Whether Revit would put this view on a sheet. Asked of Revit when there is a sheet to ask

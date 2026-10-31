@@ -95,17 +95,20 @@ public sealed class ExistingSheet
         string number,
         bool isManaged,
         string? titleBlockName = null,
-        IEnumerable<ExistingViewport>? viewports = null)
+        IEnumerable<ExistingViewport>? viewports = null,
+        int? titleBlockCount = null)
     {
         if (string.IsNullOrWhiteSpace(uniqueId)) throw new ArgumentException("A sheet is identified by its UniqueId.", nameof(uniqueId));
         if (string.IsNullOrWhiteSpace(name)) throw new ArgumentException("A sheet has a name.", nameof(name));
         if (string.IsNullOrWhiteSpace(number)) throw new ArgumentException("A sheet has a number.", nameof(number));
+        if (titleBlockCount < 0) throw new ArgumentOutOfRangeException(nameof(titleBlockCount), "A sheet cannot hold a negative number of title blocks.");
 
         UniqueId = uniqueId.Trim();
         Name = name.Trim();
         Number = number.Trim();
         IsManaged = isManaged;
         TitleBlockName = string.IsNullOrWhiteSpace(titleBlockName) ? null : titleBlockName!.Trim();
+        TitleBlockCount = titleBlockCount ?? (TitleBlockName is null ? 0 : 1);
 
         var byView = new List<ExistingViewport>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -117,7 +120,12 @@ public sealed class ExistingSheet
 
     public string UniqueId { get; }
 
-    /// <summary>What it is called now, which is what it stays called (spec 10.5 item 5).</summary>
+    /// <summary>
+    /// What it is called now, which is what it stays called. The tool names a sheet when it creates
+    /// one and never renames it afterwards — a sheet somebody retitled is one they meant to retitle
+    /// (ARCHITECTURE §6.2.4). Found by UniqueId rather than by name, which is what keeps a renamed
+    /// sheet findable at all (spec 10.5 item 5's 用唯一識別防止名稱變更造成失聯).
+    /// </summary>
     public string Name { get; }
 
     /// <summary>Its sheet number, which it also keeps.</summary>
@@ -131,10 +139,21 @@ public sealed class ExistingSheet
     public bool IsManaged { get; }
 
     /// <summary>
-    /// The title block it has now, or null when it has none — or when the adapter could not tell.
-    /// Both answers lead to the same place: the sheet keeps what it has and the user is told.
+    /// The title block it has now, or null for both of the two different things that can mean:
+    /// the sheet has none, and the sheet has several so no single name is its.
+    /// <see cref="TitleBlockCount"/> is what tells them apart, and they are not the same thing to
+    /// say to a user — telling somebody a sheet has no title block when it has two sends them to
+    /// add a third.
     /// </summary>
     public string? TitleBlockName { get; }
+
+    /// <summary>
+    /// How many title block instances the sheet carries. Zero and <see cref="TitleBlockName"/> null
+    /// is a sheet with no title block; more than one with the name null is a sheet the tool will not
+    /// guess about. Either way the sheet keeps what it has — a title block is chosen when a sheet is
+    /// created — and the difference is only in what the user is told.
+    /// </summary>
+    public int TitleBlockCount { get; }
 
     /// <summary>Everything already placed on it, the tool's own and everybody else's.</summary>
     public IReadOnlyList<ExistingViewport> Viewports { get; }
@@ -291,7 +310,7 @@ public sealed class ViewportStep
 
 /// <summary>
 /// The difference between the sheet this run wants and the sheet the package already has
-/// (spec 12.3, spec 12.4「重跑不新增重複 Sheet」). Pure data, the same shape as
+/// (spec 12.3, spec 12.4「每個有效工作包可產生或更新一張 Sheet」). Pure data, the same shape as
 /// <see cref="LegendUpdatePlan"/>: the adapter turns the steps into create／move／delete calls, so
 /// the rules about what may be rewritten and what may be deleted are testable with no document open.
 /// </summary>
@@ -673,17 +692,35 @@ public sealed class SheetAssemblyPlan
         if (titleBlock?.TypeName is null) return;
         if (string.Equals(sheet.TitleBlockName, titleBlock.TypeName, StringComparison.Ordinal)) return;
 
-        manual.Add(new ManualAction(
-            SheetTitleBlockChoice.Subject,
-            string.Format(
+        // Three different things, and a null name is two of them: a sheet with no title block, and a
+        // sheet with several whose name would be a guess (RevitTitleBlockCatalog.OnSheet). Saying
+        // 沒有圖框 about the second one is advice to add one more.
+        var reason = sheet.TitleBlockName is not null
+            ? string.Format(
                 CultureInfo.InvariantCulture,
-                sheet.TitleBlockName is null
-                    ? "既有的圖紙「{0}」（圖號 {1}）沒有圖框，本次沿用，沒有補上設定指定的圖框「{2}」"
-                    : "既有的圖紙「{0}」（圖號 {1}）的圖框是「{3}」，與設定指定的「{2}」不同，本次沿用既有的圖框",
+                "既有的圖紙「{0}」（圖號 {1}）的圖框是「{3}」，與設定指定的「{2}」不同，本次沿用既有的圖框",
                 sheet.Name,
                 sheet.Number,
                 titleBlock.TypeName,
-                sheet.TitleBlockName),
+                sheet.TitleBlockName)
+            : sheet.TitleBlockCount > 1
+                ? string.Format(
+                    CultureInfo.InvariantCulture,
+                    "既有的圖紙「{0}」（圖號 {1}）上有 {3} 個不同的圖框，本工具無法判斷哪一個才是它的圖框，因此不與設定指定的「{2}」比較，本次沿用既有的圖框",
+                    sheet.Name,
+                    sheet.Number,
+                    titleBlock.TypeName,
+                    sheet.TitleBlockCount)
+                : string.Format(
+                    CultureInfo.InvariantCulture,
+                    "既有的圖紙「{0}」（圖號 {1}）沒有圖框，本次沿用，沒有補上設定指定的圖框「{2}」",
+                    sheet.Name,
+                    sheet.Number,
+                    titleBlock.TypeName);
+
+        manual.Add(new ManualAction(
+            SheetTitleBlockChoice.Subject,
+            reason,
             "工具只在建立圖紙的那一刻指定圖框，以免換掉使用者後來改過的圖框；要改的話請在 Revit 中自行更換那張圖紙的圖框"));
     }
 }

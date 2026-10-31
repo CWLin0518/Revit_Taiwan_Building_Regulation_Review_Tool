@@ -76,9 +76,10 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `SheetTitleBlockChoice`、`SheetTitleBlockResolution`、`SheetTitleBlockOption` | `SheetTitleBlockChoice.cs` | 圖紙要用哪一個圖框（設定指定／由專案決定／專案沒有圖框），以及每一種 fallback 的明確警告（P4-T04） |
 | `SheetAssemblyPlan`、`SheetChange`、`SheetStep`、`ViewportStep`、`ExistingSheet`、`ExistingViewport` | `SheetAssemblyPlan.cs` | 重跑時圖紙本身（Create／Update／不變）與每個視埠（Create／Update／不變／刪除）的步驟、需人工處理項、`ForgottenSheetUniqueId`、`BlockedByLayout`，以及帶著「別人的視埠擋到路」的 `Layout`（P4-T04） |
 | `ViewportPlacementSignature` | `ViewportPlacementSignature.cs` | 視埠位置記錄的格式與解析（`BCRVP/1/<slotKey>/<x>/<y>`，數字用 invariant）、`IsManualPosition`（記錄與現況對不上、或沒有記錄／讀不懂＝人工位置）（P4-T04） |
-| `SheetAssemblyResult`、`SheetAssemblyResultItem`、`SheetAssemblyResult.Builder` | `SheetAssemblyResult.cs` | 圖說組裝的結果：四種結局（`Complete`／`Preview`／`RolledBack`／`Stopped`）、每個步驟成功與否、註記與需人工處理項、`Remember(package)` 回寫 `SheetUniqueId`（P4-T04） |
-| `RevitTitleBlockCatalog` | `Revit/Documentation/RevitTitleBlockCatalog.cs` | 列出圖框（「家族名 : 類型名」）、包 `SheetTitleBlockChoice.Decide`、取 `FamilySymbol`、讀既有圖紙的圖框名、從 `SHEET_WIDTH`／`SHEET_HEIGHT` 量紙張並交給 `WithMeasuredPaper`（P4-T04） |
-| `RevitSheetWriter`、`SheetReadback` | `Revit/Documentation/RevitSheetWriter.cs` | Revit 端唯一會動到圖紙與視埠的地方：`Read`（既有圖紙、`ExistingSheet`、人工位置三樣一起讀）、`Inspect`（只有 Revit 知道的不可放置／已在其他圖紙）、`Assemble`（`TransactionGroup` 下建立／更新圖紙與視埠，`dryRun` 整組 `RollBack`）（P4-T04） |
+| `SheetAssemblyResult`、`SheetAssemblyResultItem`、`SheetAssemblyResult.Builder` | `SheetAssemblyResult.cs` | 圖說組裝的結果：四種結局（`Complete`／`Preview`／`RolledBack`／`Stopped`）、每個步驟成功與否、註記與需人工處理項、`Remember(package)` 回寫 `SheetUniqueId`；`Builder` 的 `carried` 收下 plan 之前就說過的話、`Said` 是之後繼續寫的同一個收集器（P4-T04） |
+| `DocumentationNotes` | `DocumentationNotes.cs` | 還沒有 plan（因此還沒有 `Builder`）的階段怎麼說話：量紙張與讀回圖紙的註記與需人工處理項，交給 `Builder` 的 `carried`；另含訊息裡長名單的截短（`Abbreviate`）（P4-T04 review 修正） |
+| `RevitTitleBlockCatalog` | `Revit/Documentation/RevitTitleBlockCatalog.cs` | 列出圖框（「家族名 : 類型名」）、包 `SheetTitleBlockChoice.Decide`、`Pick`（排版前就要知道「由專案決定」會挑哪一個）／`Resolve`（交易內啟用並回報）、`OnSheet`（既有圖紙的圖框名＋數量）、從 `SHEET_WIDTH`／`SHEET_HEIGHT` 量紙張並交給 `WithMeasuredPaper`（P4-T04） |
+| `RevitSheetWriter`、`SheetReadback` | `Revit/Documentation/RevitSheetWriter.cs` | Revit 端唯一會動到圖紙與視埠的地方：`Read`（既有圖紙、`ExistingSheet`、人工位置三樣一起讀）、`ReusableSheet`（只有帶本工具標記的圖紙才會被沿用，`Inspect` 與 `Assemble` 都只拿它）、`Inspect`（只有 Revit 知道的不可放置／已在其他圖紙）、`Assemble`（`TransactionGroup` 下建立／更新圖紙與視埠，`dryRun` 整組 `RollBack`）（P4-T04） |
 | `ReviewMarkupColors` | `../Reviews/ReviewMarkupColors.cs` | 檢討視圖唯一會自己上的顏色（未符合＝`#FF0000`）；Revit 標示器與圖例共用同一個值 |
 | `ReviewRunStateText` | `../Reviews/ReviewReadableText.cs` | 執行狀態的中文（執行中／已完成／已取消／執行失敗），SPEC §12.2 要印在圖上 |
 | `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴 |
@@ -296,8 +297,10 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 - **既有圖紙的名稱、圖號、圖框都不改寫**。名稱與圖號只在建立那一刻用（`ReviewOutputNaming.Sheet`／
   `SheetNumber`，各自過 `MakeUnique`——名稱可以重複、圖號 Revit 不接受重複，所以兩個判斷式分開傳）。
   圖框也是建立那一刻的事：換掉使用者可能已經出圖的圖紙的圖框不算「更新受管理內容」，所以設定指定的
-  圖框與既有圖紙不同（含既有圖紙沒有圖框）時回報需人工處理，不動手。圖框由專案決定或專案沒有圖框時
-  無從比較，不回報。
+  圖框與既有圖紙不同時回報需人工處理，不動手。圖框由專案決定或專案沒有圖框時無從比較，不回報。
+  回報的訊息分三種，因為「圖框不同」「沒有圖框」「有好幾個、叫不出是哪一個」是三件不同的事
+  （`ExistingSheet.TitleBlockName` 為 null 同時代表後兩種，靠 `TitleBlockCount` 分辨；
+  把第三種說成「沒有圖框」，使用者照著去補就變成多一個，見 §6.2.5）。
 - **圖紙列的「更新」由視埠步驟推導**。圖紙本身不被改寫，所以 SPEC §12.3 的「更新受管理內容」在圖紙列
   上的意思就是「這張圖紙上有東西要變」。推導出來的「不變」才可信，使用者看到不變就真的什麼都不會動。
   圖紙永遠不會有 `Remove`：工具不刪圖紙（那可能是已經發出去的圖面），`SheetStep` 直接拒收。
@@ -332,8 +335,13 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   `SHEET_HEIGHT`，feet→mm）。所以 `SheetLayoutTemplate.WithMeasuredPaper` 換紙張時把保留區
   **依原本貼齊的邊重新貼齊**、寬度照設定不縮放：跨滿整個方向的繼續跨滿、貼遠端邊的繼續貼遠端邊、
   兩者都不是（紙中央）的留在原位。`WithPaper` 與 `WithReserved` 不分開呼叫——分開會漏掉保留區，
-  把內容排到圖框上（§6.2.3 已記下這個陷阱，這裡用一個方法把它關掉）。量不到紙張、或紙張小到扣掉
-  留白就排不下時沿用設定的尺寸並回報需人工處理，不自己改小。
+  把內容排到圖框上（§6.2.3 已記下這個陷阱，這裡用一個方法把它關掉）。量不到紙張、紙張小到扣掉留白
+  就排不下、或**扣掉重新貼齊後的保留區之後沒有可用版面**（保留區是固定物理寬度，170 mm 的標題欄條帶
+  會吃掉整張 150 mm 的紙）時，沿用設定的尺寸並回報需人工處理，不自己改小。
+- **slot key 不得含 `/`，而且在 key 被建立的地方就擋掉**。`/` 是位置記錄的欄位分隔字元，含它的 key
+  寫不出記錄。這條檢查放在 `SheetSlotRequest` 的建構式：留給 `ViewportPlacementSignature.Format`
+  才擋的話，排版、預覽、計畫全都會通過，然後在組裝交易中途拋出，把整組復原，還把 `Format` 給開發者
+  看的英文訊息當成失敗原因顯示給使用者。
 - **圖例視圖不報「已在其他圖紙」**。Revit 的圖例視圖可以同時放在多張圖紙上，平面與繪圖視圖不行；
   所以 `Inspect` 的 `ViewAlreadyPlaced` 跳過 `ViewType.Legend`。其餘一律問
   `Viewport.CanAddViewToSheet`（Revit 自己的規則才是對的，不自己列舉），並排除「已經在自己這張圖紙上」
@@ -344,9 +352,44 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   不用 `Assimilate` 之後再刪：刪得乾不乾淨要靠程式記得每一樣東西，而 `RollBack` 是 Revit 自己保證的。
   結果型別因此有 `Preview`，而且 **preview 不把 sheet id 帶出去、也不改寫工作包**——被復原的圖紙
   id 寫進工作包，下一次重跑就會去找一張不存在的圖紙。
-- **`Stopped` 與 `RolledBack` 分開**。`RolledBack` 是「做了又復原」（例外、或使用者取消），
-  `Stopped` 是「從未開始」（例如 `BlockedByLayout`，排版有阻擋問題時連第一個 Transaction 都不開）。
+- **`Stopped` 與 `RolledBack` 分開**。`RolledBack` 是「做了又復原」（執行中途出例外），`Stopped` 是
+  「沒有交出圖紙，而且模型裡沒有留下任何東西」——`BlockedByLayout` 時連第一個 Transaction 都不開，
+  找不到也建不出圖紙時雖然已經開過並當場 `RollBack()`，但同樣什麼都沒留下。兩者都誠實，差別在措辭：
   對一次從未動過模型的執行說「已全部復原」，會讓使用者去模型裡找根本不存在的變更。
+- **例外訊息不直接當使用者訊息**。`catch` 住的例外文字是給開發者看的英文，寫進 note（「技術細節：…」），
+  `RolledBack` 的理由另給一句中文（SPEC §14「UI 顯示使用者可理解的訊息，技術堆疊僅寫入本機日誌」）。
+- **`Preview` 的 `SheetCreated` 是 false**。試算沒有做出任何圖紙；「會建立一張」這件事在 `新增` 那個
+  步驟列裡，那才是使用者讀試算結果的地方。
+- **量紙張、讀回圖紙的註記走 `DocumentationNotes`，不走 `SheetAssemblyResult.Builder`**
+  （2026-10-31 補）。順序上沒有別的辦法：紙張要先量出來才排得出版面，版面才建得出
+  `SheetAssemblyPlan`，而 `Builder` 是從 plan 種出來的——所以量紙張與讀回圖紙這兩步跑的時候還沒有
+  `Builder` 可以講話。`DocumentationNotes` 是一個不依賴 plan 的收集器，呼叫端一路帶著它走過
+  `Measure`／`Read`，再交給 `Builder`（建構式的 `carried` 參數），`Builder` 之後繼續往同一個收集器
+  裡寫（`Said`）。沒有這條路，「量不到紙張、本次改用設定尺寸」與「有幾個視埠沒有位置記錄」這兩句
+  使用者永遠看不到，而沒人被告知的退用等於沒有退用。
+- **`signature` 只在「標記確實是自己的」時才算數**。`ManagedElementMark.TryRead` 讀到任何 token 都會
+  把 signature 一起填出來，所以 `IsOurs` 回 false 時一律把 signature 清成空字串：別的工作包的視埠
+  被複製到這張圖紙上時（Extensible Storage 隨元素複製），它身上那筆格式完全正確的
+  `BCRVP/1/plan/…` 不得被讀成本工作包的位置記錄，否則視埠會被搬到為另一張圖紙算出來的位置上。
+- **人工位置只從「本次要沿用的那張圖紙」讀**。沒有本工具標記的圖紙不會被改寫（§6.2.4 會改建一張新的），
+  所以從它身上讀到的位置與「視圖是否已在別的圖紙上」都是在問一張本次不會動到的圖紙；
+  `SheetReadback.ReusableSheet` 把這個判斷收在 Adapter 裡，`Inspect` 與 `Assemble` 都只拿它，
+  不讓每個呼叫端各自記得這條規則（忘記是靜默的：`Inspect` 會把「在別人圖紙上」當成「在自己圖紙上」而
+  什麼都不報，然後建出一張每個視埠都失敗的圖紙）。
+- **人工位置的 key 來自本次的排版，不來自記錄**。記錄裡的 slot key 說的是「上次工具把這個視圖放在哪個
+  slot」，那回答的是「有沒有被移動過」；「現在它屬於哪個 slot」只有本次的 `viewsBySlotKey` 知道。
+  用記錄當 key 的話，slot 的視圖在兩次執行之間換過時，新 slot 會被釘在一個已經被刪掉的視埠的位置上。
+  `Read` 的 `viewsBySlotKey` 因此是**必填**：少了它 `ManualRegions` 會是空的，使用者排好的位置全部
+  會被重排，正好是上面說「會弄丟工作」的那一種錯。
+- **圖框由專案決定時也要能先量紙張**。`SheetTitleBlockChoice` 在 `ProjectDefault` 下不帶型別名稱，
+  實際挑哪一個是 Adapter 的事；但那個答案在**建立圖紙之前**就需要，否則只能照設定的 A1 排版再把內容
+  放到一張可能是 A3 或 A0 的紙上，而且 `SheetLayout` 的超出邊界檢查是對著 A1 算的，什麼都不會報。
+  所以 `Pick(choice)` 把「要用哪一個」獨立成不動文件、不說話的查詢，`Resolve` 在交易裡用它再啟用並
+  回報；呼叫端排版前先 `Measure(template, Pick(choice), notes)`。
+- **既有圖紙「沒有圖框」與「有好幾個、叫不出是哪一個」要分開講**。`OnSheet` 在同一張圖紙上有兩個不同
+  圖框時刻意不猜，回 null；但把這個情形說成「沒有圖框」，使用者照著去補就變成三個。
+  `RevitTitleBlockCatalog.OnSheet` 因此同時回名稱與數量，`ExistingSheet.TitleBlockCount` 帶著它，
+  §6.2.4 的比對訊息分三種寫法。
 - **單位只在這一層換 mm；中心點一律用 `GetBoxCenter()`**。Revit 圖紙座標是 feet，換算集中在
   `RevitSheetWriter`（AGENT.md §3）。視埠的框用 `GetBoxOutline()` 取大小，但位置比對一律對著
   `GetBoxCenter()`：工具設的就是中心點（`SetBoxCenter`）、計畫也只比中心點（§6.2.4），比對必須

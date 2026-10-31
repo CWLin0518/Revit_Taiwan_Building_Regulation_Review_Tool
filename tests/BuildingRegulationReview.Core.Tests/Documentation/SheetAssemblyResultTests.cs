@@ -211,6 +211,12 @@ public sealed class SheetAssemblyResultTests
         Assert.Null(result.SheetUniqueId);
         Assert.StartsWith("試算結果（模型未變更）：", result.Summary, StringComparison.Ordinal);
         Assert.Contains("建立圖紙與視埠 1 項", result.Summary);
+
+        // Nor did it make a sheet: SheetCreated is about what this run did to the model, and a
+        // preview did nothing to it. That a sheet *would* be created is in the 新增 step above,
+        // which is where the user reads what a preview would do.
+        Assert.False(result.SheetCreated, "試算沒有建立任何圖紙");
+        Assert.Contains(result.Items, item => item.Change == SheetChange.Create);
     }
 
     [Fact]
@@ -394,11 +400,15 @@ public sealed class SheetAssemblyResultTests
             "已更新視埠「檢討平面圖」",
             new SheetAssemblyResultItem(SheetChange.Update, "視埠「檢討平面圖」").Text);
         Assert.Equal(
-            "已不變視埠「圖例」",
-            new SheetAssemblyResultItem(SheetChange.Unchanged, "視埠「圖例」").Text);
-        Assert.Equal(
             "無法刪除視埠「舊圖例」：標記已經不在了",
             new SheetAssemblyResultItem(SheetChange.Remove, "視埠「舊圖例」", "標記已經不在了").Text);
+
+        // 不變 is the one of the four that is not something done to the viewport, so it gets its own
+        // sentence rather than reading「已不變視埠…」.
+        Assert.Equal(
+            "視埠「圖例」未變更",
+            new SheetAssemblyResultItem(SheetChange.Unchanged, "視埠「圖例」").Text);
+        Assert.DoesNotContain("已不變", new SheetAssemblyResultItem(SheetChange.Unchanged, "視埠「圖例」").Text);
 
         // A blank problem is no problem: whitespace must not make a succeeded step read as failed.
         Assert.True(new SheetAssemblyResultItem(SheetChange.Update, "視埠「圖例」", "   ").Succeeded);

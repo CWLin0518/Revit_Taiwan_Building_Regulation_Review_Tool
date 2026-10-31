@@ -219,7 +219,10 @@ public sealed class SheetTitleBlockChoice
             string.Format(
                 CultureInfo.InvariantCulture,
                 "請確認名稱（專案目前的圖框：{0}），或把設定的圖框名稱留空以由專案決定",
-                string.Join("、", options
+                // Shortened: the point of the list is to let the user spot the name they meant, and
+                // a project with dozens of title block families would otherwise put every one of
+                // them on one line of a 處理建議.
+                DocumentationNotes.Abbreviate(options
                     .Select(option => option.Name)
                     .Distinct(StringComparer.Ordinal)
                     .OrderBy(name => name, StringComparer.Ordinal)))));

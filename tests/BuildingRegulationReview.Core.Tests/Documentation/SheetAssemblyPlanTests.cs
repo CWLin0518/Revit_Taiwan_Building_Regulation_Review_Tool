@@ -46,8 +46,9 @@ public sealed class SheetAssemblyPlanTests
         string name = DefaultName,
         string number = DefaultNumber,
         string? titleBlockName = null,
-        string uniqueId = SheetId) =>
-        new ExistingSheet(uniqueId, name, number, isManaged, titleBlockName, viewports);
+        string uniqueId = SheetId,
+        int? titleBlockCount = null) =>
+        new ExistingSheet(uniqueId, name, number, isManaged, titleBlockName, viewports, titleBlockCount);
 
     /// <summary>A viewport sitting exactly where the layout wants that slot — an idempotent re-run.</summary>
     private static ExistingViewport WhereTheLayoutWantsIt(
@@ -439,6 +440,43 @@ public sealed class SheetAssemblyPlanTests
         var manual = Assert.Single(plan.ManualActions);
         Assert.Contains("沒有圖框", manual.Reason);
         Assert.Contains("A1 圖框", manual.Reason);
+
+        Assert.Equal(0, existing.TitleBlockCount);
+    }
+
+    [Fact]
+    public void A_sheet_the_adapter_could_not_name_a_title_block_for_is_not_called_one_without_a_title_block()
+    {
+        var layout = Layout();
+        var choice = SheetTitleBlockChoice.Decide("A1 圖框", new[] { new SheetTitleBlockOption("A1 圖框") });
+
+        // Two different title blocks on one sheet: RevitTitleBlockCatalog.OnSheet gives no name,
+        // because any single one would be a guess — but it does say there are two.
+        var existing = Sheet(
+            new[] { WhereTheLayoutWantsIt(layout, "plan", PlanViewId, "1F 防火區劃檢討") },
+            titleBlockName: null,
+            titleBlockCount: 2);
+
+        var plan = SheetAssemblyPlan.Build(layout, DefaultName, DefaultNumber, Views(legend: null), SheetId, existing, choice);
+
+        var manual = Assert.Single(plan.ManualActions);
+
+        // Telling somebody a sheet has no title block when it has two is advice to add a third.
+        Assert.DoesNotContain("沒有圖框", manual.Reason);
+        Assert.Contains("2 個不同的圖框", manual.Reason);
+        Assert.Contains("無法判斷", manual.Reason);
+        Assert.Contains("沿用既有的圖框", manual.Reason);
+    }
+
+    [Fact]
+    public void A_title_block_count_follows_the_name_when_the_caller_does_not_give_one()
+    {
+        // The count is only interesting when it disagrees with the name, so a caller that knows a
+        // name need not also count: one name means one title block.
+        Assert.Equal(1, Sheet(titleBlockName: "A1 圖框").TitleBlockCount);
+        Assert.Equal(0, Sheet(titleBlockName: null).TitleBlockCount);
+        Assert.Equal(3, Sheet(titleBlockName: null, titleBlockCount: 3).TitleBlockCount);
+        Assert.Throws<ArgumentOutOfRangeException>(() => Sheet(titleBlockCount: -1));
     }
 
     [Fact]

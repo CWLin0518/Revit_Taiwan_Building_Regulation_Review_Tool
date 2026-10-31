@@ -44,7 +44,14 @@ public static class ViewportPlacementSignature
     /// </summary>
     public const string CurrentVersion = "1";
 
-    private const char Separator = '/';
+    /// <summary>
+    /// What divides the record's fields, and therefore the one character a
+    /// <see cref="SheetSlotRequest.Key"/> may not contain. Public because that rule has to be
+    /// enforced where the key is made — a key that cannot be recorded must be refused while the
+    /// layout is still being built, not when <see cref="Format"/> is reached halfway through a
+    /// transaction.
+    /// </summary>
+    public const char Separator = '/';
 
     /// <summary>Millimetres to three decimals: far finer than a plotter resolves, and round-trips.</summary>
     private const string NumberFormat = "0.###";

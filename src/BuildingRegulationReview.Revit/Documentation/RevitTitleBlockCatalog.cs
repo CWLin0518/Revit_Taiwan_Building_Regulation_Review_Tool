@@ -51,9 +51,33 @@ internal sealed class RevitTitleBlockCatalog
         SheetTitleBlockChoice.Decide(requestedTypeName, Options());
 
     /// <summary>
-    /// The symbol to create the sheet with: the one the choice named, or — when the choice left it
-    /// to the adapter — the first of the project's own, with a note saying which, because that is
-    /// what <see cref="SheetTitleBlockResolution.ProjectDefault"/> promises the user.
+    /// Which symbol a choice comes down to, without touching the document or saying anything: the
+    /// one the choice named, or — when the choice left it to the adapter — the first of the
+    /// project's own, in <see cref="Symbols"/>'s fixed order.
+    /// </summary>
+    /// <remarks>
+    /// Separate from <see cref="Resolve"/> because the answer is needed <em>before</em> the sheet is
+    /// created: with <see cref="SheetTitleBlockResolution.ProjectDefault"/> the choice carries no
+    /// type name, so without this the caller could only lay the content out against the paper size
+    /// in the settings and then put it on whatever paper the picked title block turned out to be.
+    /// A0 content on an A3 sheet, and <see cref="SheetLayout"/> would report nothing, because it was
+    /// asked about the wrong paper (spec 12.4「視圖…超出邊界…時顯示可操作的錯誤」).
+    /// </remarks>
+    public FamilySymbol? Pick(SheetTitleBlockChoice choice)
+    {
+        if (choice is null) throw new ArgumentNullException(nameof(choice));
+        if (!choice.HasTitleBlock) return null;
+
+        var symbols = Symbols();
+        return choice.TypeName is null
+            ? symbols.FirstOrDefault()
+            : symbols.FirstOrDefault(symbol => string.Equals(DisplayName(symbol), choice.TypeName, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// The symbol to create the sheet with — <see cref="Pick"/>'s answer, activated, with a note
+    /// saying which one when the choice left it to the adapter, because that is what
+    /// <see cref="SheetTitleBlockResolution.ProjectDefault"/> promises the user.
     /// </summary>
     /// <remarks>
     /// Null means the sheet is created with no title block. That happens when the project holds none
@@ -62,22 +86,19 @@ internal sealed class RevitTitleBlockCatalog
     /// is gone now. Revit creates a sheet without a title block quite happily, so the run carries on
     /// and says so rather than stopping (ARCHITECTURE §6.2.3).
     /// </remarks>
-    public FamilySymbol? Resolve(SheetTitleBlockChoice choice, SheetAssemblyResult.Builder log)
+    public FamilySymbol? Resolve(SheetTitleBlockChoice choice, DocumentationNotes notes)
     {
         if (choice is null) throw new ArgumentNullException(nameof(choice));
-        if (log is null) throw new ArgumentNullException(nameof(log));
+        if (notes is null) throw new ArgumentNullException(nameof(notes));
 
         if (!choice.HasTitleBlock) return null;
 
-        var symbols = Symbols().ToList();
+        var picked = Pick(choice);
         if (choice.TypeName is not null)
         {
-            var named = symbols.FirstOrDefault(symbol =>
-                string.Equals(DisplayName(symbol), choice.TypeName, StringComparison.Ordinal));
+            if (picked is not null) return Activated(picked, notes);
 
-            if (named is not null) return Activated(named, log);
-
-            log.Manual(
+            notes.Manual(
                 SheetTitleBlockChoice.Subject,
                 string.Format(
                     CultureInfo.InvariantCulture,
@@ -87,30 +108,29 @@ internal sealed class RevitTitleBlockCatalog
             return null;
         }
 
-        var picked = symbols.FirstOrDefault();
         if (picked is null) return null;
 
-        log.Note("圖框由專案決定，本次使用「" + DisplayName(picked) + "」。");
-        return Activated(picked, log);
+        notes.Note("圖框由專案決定，本次使用「" + DisplayName(picked) + "」。");
+        return Activated(picked, notes);
     }
 
     /// <summary>
-    /// The Title Block on a sheet, spelled the way <see cref="Options"/> spells it, or null when the
-    /// sheet has none — or when there is more than one and the answer would be a guess. Both nulls
-    /// mean the same thing to <see cref="ExistingSheet.TitleBlockName"/>: the sheet keeps what it has
-    /// and the user is told.
+    /// The Title Blocks on a sheet: how many there are, and what the one of them is called when
+    /// there is one name to give. <see cref="ExistingSheet"/> needs both, because「沒有圖框」and
+    /// 「有好幾個，叫不出是哪一個」are different things to tell a user and only the count tells them
+    /// apart.
     /// </summary>
-    public string? NameOn(ViewSheet sheet)
+    public (string? Name, int Count) OnSheet(ViewSheet sheet)
     {
         if (sheet is null) throw new ArgumentNullException(nameof(sheet));
 
-        var names = Instances(sheet)
+        var instances = Instances(sheet).ToList();
+        var names = instances
             .Select(instance => DisplayName(instance.Symbol))
-            .Where(name => name is not null)
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
-        return names.Count == 1 ? names[0] : null;
+        return (names.Count == 1 ? names[0] : null, instances.Count);
     }
 
     /// <summary>
@@ -118,14 +138,14 @@ internal sealed class RevitTitleBlockCatalog
     /// unchanged when there is nothing to measure. Measured off the instance already on the sheet
     /// when there is one, because that is the paper the user is looking at.
     /// </summary>
-    public SheetLayoutTemplate Measure(SheetLayoutTemplate template, ViewSheet sheet, SheetAssemblyResult.Builder log)
+    public SheetLayoutTemplate Measure(SheetLayoutTemplate template, ViewSheet sheet, DocumentationNotes notes)
     {
         if (sheet is null) throw new ArgumentNullException(nameof(sheet));
 
         var instance = Instances(sheet).FirstOrDefault();
         return instance is null
-            ? Unmeasured(template, "這張圖紙上沒有圖框，無法讀出紙張尺寸", log)
-            : Measure(template, instance.Symbol, log);
+            ? Unmeasured(template, "這張圖紙上沒有圖框，無法讀出紙張尺寸", notes)
+            : Measure(template, instance.Symbol, notes);
     }
 
     /// <summary>
@@ -139,10 +159,10 @@ internal sealed class RevitTitleBlockCatalog
     /// out on. Laying out against a size the project does not have would put the content off the
     /// paper; laying out against the settings and saying so leaves the user something they can act on.
     /// </remarks>
-    public SheetLayoutTemplate Measure(SheetLayoutTemplate template, FamilySymbol? symbol, SheetAssemblyResult.Builder log)
+    public SheetLayoutTemplate Measure(SheetLayoutTemplate template, FamilySymbol? symbol, DocumentationNotes notes)
     {
         if (template is null) throw new ArgumentNullException(nameof(template));
-        if (log is null) throw new ArgumentNullException(nameof(log));
+        if (notes is null) throw new ArgumentNullException(nameof(notes));
 
         if (symbol is null) return template;
 
@@ -157,7 +177,7 @@ internal sealed class RevitTitleBlockCatalog
                     CultureInfo.InvariantCulture,
                     "圖框「{0}」沒有可讀的圖紙寬度與高度參數，無法量出紙張尺寸",
                     DisplayName(symbol)),
-                log);
+                notes);
         }
 
         // The constructor's own rule, asked before it throws: a title block this small is a family
@@ -173,12 +193,31 @@ internal sealed class RevitTitleBlockCatalog
                     widthMm.Value,
                     heightMm.Value,
                     template.MarginMm),
-                log);
+                notes);
         }
 
         var measured = template.WithMeasuredPaper(widthMm.Value, heightMm.Value);
 
-        log.Note(string.Format(
+        // Asked after the reserved regions have been re-anchored, not just of the margins: a strip
+        // keeps its millimetres on smaller paper (WithMeasuredPaper), so a 170 mm title block strip
+        // takes the whole of a 150 mm sheet and leaves nowhere to lay out. Caught here the run falls
+        // back to the settings and says why; left to SheetLayout it becomes a blocking 無可用版面
+        // region on a paper size the user never chose.
+        if (measured.ContentRegion.IsEmpty)
+        {
+            return Unmeasured(
+                template,
+                string.Format(
+                    CultureInfo.InvariantCulture,
+                    "圖框「{0}」量出的紙張是 {1:0.#} × {2:0.#} mm，扣掉留白與 {3} 處圖框保留區之後沒有空間可以排版",
+                    DisplayName(symbol),
+                    widthMm.Value,
+                    heightMm.Value,
+                    measured.ReservedRegions.Count),
+                notes);
+        }
+
+        notes.Note(string.Format(
             CultureInfo.InvariantCulture,
             "圖紙尺寸取自圖框「{0}」：{1:0.#} × {2:0.#} mm。圖框保留區沿用設定的 {3} 處（Revit 讀不出圖框內哪一塊是標題欄），必要時請在圖說設定中調整。",
             DisplayName(symbol),
@@ -189,9 +228,9 @@ internal sealed class RevitTitleBlockCatalog
         return measured;
     }
 
-    private static SheetLayoutTemplate Unmeasured(SheetLayoutTemplate template, string reason, SheetAssemblyResult.Builder log)
+    private static SheetLayoutTemplate Unmeasured(SheetLayoutTemplate template, string reason, DocumentationNotes notes)
     {
-        log.Manual(
+        notes.Manual(
             SheetTitleBlockChoice.Subject,
             reason + string.Format(
                 CultureInfo.InvariantCulture,
@@ -207,7 +246,7 @@ internal sealed class RevitTitleBlockCatalog
     /// Revit will not place a type that has never been used, so the symbol is activated before the
     /// sheet is created with it. Needs an open transaction, which the caller already has.
     /// </summary>
-    private static FamilySymbol Activated(FamilySymbol symbol, SheetAssemblyResult.Builder log)
+    private static FamilySymbol Activated(FamilySymbol symbol, DocumentationNotes notes)
     {
         try
         {
@@ -215,7 +254,7 @@ internal sealed class RevitTitleBlockCatalog
         }
         catch (Autodesk.Revit.Exceptions.ApplicationException exception)
         {
-            log.Note("圖框「" + DisplayName(symbol) + "」無法啟用：" + exception.Message);
+            notes.Note("圖框「" + DisplayName(symbol) + "」無法啟用：" + exception.Message);
         }
 
         return symbol;

@@ -38,9 +38,19 @@ public sealed class SheetAssemblyResultItem
 
     public bool Succeeded => Problem is null;
 
-    public string Text => Succeeded
-        ? "已" + SheetChangeText.Describe(Change) + Description
-        : "無法" + SheetChangeText.Describe(Change) + Description + "：" + Problem;
+    public string Text
+    {
+        get
+        {
+            if (!Succeeded) return "無法" + SheetChangeText.Describe(Change) + Description + "：" + Problem;
+
+            // 「已不變」is not a sentence. The other three read as「已新增…」,「已更新…」,「已刪除…」,
+            // and this one is the odd one out because nothing was done to it.
+            return Change == SheetChange.Unchanged
+                ? Description + "未變更"
+                : "已" + SheetChangeText.Describe(Change) + Description;
+        }
+    }
 
     public override string ToString() => Text;
 }
@@ -146,7 +156,7 @@ public sealed class SheetAssemblyResult
     public bool IsComplete => !IsStopped && !IsPreview && FailedCount == 0;
 
     /// <summary>
-    /// The package remembering the sheet this run assembled (spec 12.4「重跑不新增重複 Sheet」). The
+    /// The package remembering the sheet this run assembled (spec 12.4「每個有效工作包可產生或更新一張 Sheet」). The
     /// same package back when there is nothing to remember: a preview, a rolled-back run, or a run
     /// that never got as far as a sheet. The caller saves the result; this class does not know about
     /// a repository.
@@ -235,40 +245,54 @@ public sealed class SheetAssemblyResult
     public sealed class Builder
     {
         private readonly List<SheetAssemblyResultItem> _items = new List<SheetAssemblyResultItem>();
-        private readonly List<string> _notes = new List<string>();
-        private readonly List<ManualAction> _manual = new List<ManualAction>();
+        private readonly List<string> _seededNotes = new List<string>();
+        private readonly List<ManualAction> _seededManual = new List<ManualAction>();
+        private readonly DocumentationNotes _said = new DocumentationNotes();
         private readonly Guid _packageId;
         private readonly bool _requiresPackageUpdate;
 
         private string? _sheetUniqueId;
         private bool _sheetCreated;
 
-        public Builder(Guid packageId, SheetAssemblyPlan plan)
+        /// <param name="carried">
+        /// What was already said before the plan existed — the paper that could not be measured, the
+        /// viewports kept without knowing who placed them (<see cref="DocumentationNotes"/>). Those
+        /// stages run before a plan can be built, so there is no other way for them to reach the
+        /// result; left out, nothing is lost but nothing is carried either.
+        /// </param>
+        public Builder(Guid packageId, SheetAssemblyPlan plan, DocumentationNotes? carried = null)
         {
             if (packageId == Guid.Empty) throw new ArgumentException("Package ID cannot be empty.", nameof(packageId));
             if (plan is null) throw new ArgumentNullException(nameof(plan));
 
             _packageId = packageId;
             _requiresPackageUpdate = plan.RequiresPackageUpdate;
-            _notes.Add(plan.Summary);
-            _notes.AddRange(plan.Layout.Issues.Select(issue => issue.Text));
-            _manual.AddRange(plan.ManualActions);
+            _seededNotes.Add(plan.Summary);
+            _seededNotes.AddRange(plan.Layout.Issues.Select(issue => issue.Text));
+            _seededManual.AddRange(plan.ManualActions);
+            _said.Carry(carried);
         }
+
+        /// <summary>
+        /// Where the run goes on saying things. Handed to the helpers that also run before a plan
+        /// exists (<c>RevitTitleBlockCatalog</c>), so one stage does not need a different way of
+        /// speaking from the next.
+        /// </summary>
+        public DocumentationNotes Said => _said;
 
         public int FailureCount => _items.Count(item => !item.Succeeded);
 
-        public void Note(string? line)
-        {
-            if (!string.IsNullOrWhiteSpace(line)) _notes.Add(line!.Trim());
-        }
+        public void Note(string? line) => _said.Note(line);
 
-        public void Manual(ManualAction? action)
-        {
-            if (action is not null) _manual.Add(action);
-        }
+        public void Manual(ManualAction? action) => _said.Manual(action);
 
         public void Manual(string subject, string reason, string suggestion) =>
             Manual(new ManualAction(subject, reason, suggestion));
+
+        /// <summary>The plan's own lines first, then everything said while the run went on.</summary>
+        private IEnumerable<string> AllNotes => _seededNotes.Concat(_said.Notes);
+
+        private IEnumerable<ManualAction> AllManual => _seededManual.Concat(_said.ManualActions);
 
         /// <summary>Records a step that happened.</summary>
         public void Did(SheetChange change, string description) =>
@@ -292,20 +316,23 @@ public sealed class SheetAssemblyResult
 
         public SheetAssemblyResult Complete() => new SheetAssemblyResult(
             _packageId, _sheetUniqueId, _sheetCreated, _requiresPackageUpdate,
-            _items, _notes, _manual, null, false, false);
+            _items, AllNotes, AllManual, null, false, false);
 
         /// <summary>
         /// A <c>dryRun</c>: the steps are what would have happened and the model was left as it was.
-        /// No sheet id travels out of a preview — the sheet it would name was rolled back.
+        /// No sheet id travels out of a preview — the sheet it would name was rolled back — and
+        /// <see cref="SheetCreated"/> is false for the same reason: a preview made no sheet. That a
+        /// sheet <em>would</em> be created is in the 新增 step itself, which is where the user reads
+        /// what a preview would do.
         /// </summary>
         public SheetAssemblyResult Preview() => new SheetAssemblyResult(
-            _packageId, null, _sheetCreated, _requiresPackageUpdate,
-            _items, _notes, _manual, null, false, true);
+            _packageId, null, false, _requiresPackageUpdate,
+            _items, AllNotes, AllManual, null, false, true);
 
         /// <summary>What was done has been undone, so the model holds nothing of this run.</summary>
         public SheetAssemblyResult RolledBack(string reason) => new SheetAssemblyResult(
             _packageId, null, false, false,
-            _items, _notes, _manual, Reason(reason), true, false);
+            _items, AllNotes, AllManual, Reason(reason), true, false);
 
         /// <summary>
         /// The run never started — the layout has something that must be dealt with first
@@ -315,7 +342,7 @@ public sealed class SheetAssemblyResult
         /// </summary>
         public SheetAssemblyResult Stopped(string reason) => new SheetAssemblyResult(
             _packageId, null, false, false,
-            _items, _notes, _manual, Reason(reason), false, false);
+            _items, AllNotes, AllManual, Reason(reason), false, false);
 
         private static string Reason(string reason) =>
             string.IsNullOrWhiteSpace(reason) ? "原因不明" : reason.Trim();
