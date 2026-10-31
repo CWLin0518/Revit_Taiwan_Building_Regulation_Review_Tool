@@ -56,7 +56,13 @@ public sealed class RevitReviewViewMarker
     /// <summary>Revit's own short curve tolerance in feet, for the places a document is not to hand.</summary>
     private const double XyzTolerance = 1.0 / 256.0;
 
-    private static readonly Color Red = new Color(255, 0, 0);
+    /// <summary>
+    /// The 未符合 red, taken from the one place that defines it: the legend of spec 12.2 explains the
+    /// colours on the drawing, so it reads the same value this paints with
+    /// (<see cref="ReviewMarkupColors.Fail"/>).
+    /// </summary>
+    private static readonly Color Red = new Color(
+        ReviewMarkupColors.Fail.Red, ReviewMarkupColors.Fail.Green, ReviewMarkupColors.Fail.Blue);
 
     /// <summary>How much of the façade a 帷幕牆 elevation shows around the bands it was made for.</summary>
     private static readonly double ElevationMarginFeet = UnitUtils.ConvertToInternalUnits(1000.0, UnitTypeId.Millimeters);

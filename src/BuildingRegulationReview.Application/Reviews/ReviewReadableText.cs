@@ -570,3 +570,19 @@ public static class ReviewFieldText
         return map;
     }
 }
+
+/// <summary>
+/// 執行狀態 in words (spec 12.2「法規版本、檢討時間及執行狀態」). A sheet has to say so where a panel
+/// could leave it to the enabled state of a button.
+/// </summary>
+public static class ReviewRunStateText
+{
+    public static string Label(ReviewRunState state) => state switch
+    {
+        ReviewRunState.Running => "執行中",
+        ReviewRunState.Completed => "已完成",
+        ReviewRunState.Cancelled => "已取消",
+        ReviewRunState.Failed => "執行失敗",
+        _ => throw new ArgumentOutOfRangeException(nameof(state))
+    };
+}

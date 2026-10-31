@@ -165,44 +165,54 @@ public sealed class ReviewSummary
         Sections.FirstOrDefault(s => string.Equals(s.CheckType, checkType, StringComparison.Ordinal))
         ?? throw new ArgumentException($"The summary has no block for '{checkType}'.", nameof(checkType));
 
+    /// <summary>What a run that has not closed prints where its 檢討時間 would be.</summary>
+    public const string NotCompletedText = "尚未完成";
+
+    /// <summary>
+    /// 檢討時間 as the drawing prints it, in the reader's own time zone. The legend of spec 12.2 and
+    /// the note under the summary print the one string, so a sheet cannot carry two spellings of the
+    /// same moment.
+    /// </summary>
+    public string ReviewedAtText => ReviewedAtUtc is DateTime at
+        ? at.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
+        : NotCompletedText;
+
+    /// <summary>規則集、版本與檢討時間 in one line — spec 12.4's 「圖紙標示的規則版本與 ReviewRun 完全一致」.</summary>
+    public string RuleSetNote => string.Format(
+        CultureInfo.InvariantCulture,
+        "規則集 {0} 版本 {1}；檢討時間 {2}",
+        RuleSetId,
+        RuleSetVersion,
+        ReviewedAtText);
+
+    /// <summary>
+    /// Spec 12.4「過期結果不得標示為正式完成圖說」, said out loud; null when the results still hold.
+    /// </summary>
+    public string? StalenessNote => IsStale
+        ? "本摘要之結果已過期，不得作為正式完成圖說（規則第12.4節）：" +
+          (StaleReasons.Count == 0 ? "請重新執行「開始檢討」。" : string.Join("；", StaleReasons))
+        : null;
+
+    /// <summary>
+    /// What the inferred signs of a schema 1.1 run oblige the sheet to say; null when every sign on
+    /// it was read off a result.
+    /// </summary>
+    public string? InferredComparatorsNote => InferredComparatorCount > 0
+        ? string.Format(
+            CultureInfo.InvariantCulture,
+            "有 {0} 列的比較符號未隨結果保存，係依檢討項目推定（標示「{1}」），請以所引條文為準；重新執行檢討即會保存實際符號。",
+            InferredComparatorCount,
+            ReviewSummaryRow.InferredComparatorNote)
+        : null;
+
     /// <summary>
     /// The notes the sheet prints under the summary: the version it was judged against, when, and
     /// the two caveats that must not be left to a reader to notice.
     /// </summary>
-    public IReadOnlyList<string> Notes
-    {
-        get
-        {
-            var notes = new List<string>
-            {
-                string.Format(
-                    CultureInfo.InvariantCulture,
-                    "規則集 {0} 版本 {1}；檢討時間 {2}",
-                    RuleSetId,
-                    RuleSetVersion,
-                    ReviewedAtUtc is DateTime at
-                        ? at.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
-                        : "尚未完成")
-            };
-
-            if (IsStale)
-            {
-                notes.Add("本摘要之結果已過期，不得作為正式完成圖說（規則第12.4節）：" +
-                          (StaleReasons.Count == 0 ? "請重新執行「開始檢討」。" : string.Join("；", StaleReasons)));
-            }
-
-            if (InferredComparatorCount > 0)
-            {
-                notes.Add(string.Format(
-                    CultureInfo.InvariantCulture,
-                    "有 {0} 列的比較符號未隨結果保存，係依檢討項目推定（標示「{1}」），請以所引條文為準；重新執行檢討即會保存實際符號。",
-                    InferredComparatorCount,
-                    ReviewSummaryRow.InferredComparatorNote));
-            }
-
-            return notes;
-        }
-    }
+    public IReadOnlyList<string> Notes => new[] { RuleSetNote, StalenessNote, InferredComparatorsNote }
+        .Where(note => note is not null)
+        .Select(note => note!)
+        .ToList();
 
     public override string ToString() => string.Format(
         CultureInfo.InvariantCulture,

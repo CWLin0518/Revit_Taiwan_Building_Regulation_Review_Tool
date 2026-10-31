@@ -68,6 +68,9 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `ReviewSummaryRow` | `ReviewSummaryRow.cs` | SPEC §12.1 的摘要列；非符合狀態一定要有理由，且拒收只寫「ok／符合」的不可追溯文字；過期標〔需更新〕、推定符號標在條文括號內 |
 | `ReviewSummary`、`ReviewSummarySection` | `ReviewSummary.cs` | SPEC §12.1 的區劃檢討摘要：由 `ReviewTable` 建出每個檢討項目的摘要列、總狀態、統計與圖紙註記（規則版本、檢討時間、過期、推定符號） |
 | `ReviewLegendModel`、`LegendBlock`、`LegendRow` | `ReviewLegendModel.cs` | SPEC §12.2 的四區圖例；`SlotRequest` 估算所需紙張大小餵給排版 |
+| `ReviewLegend` | `ReviewLegend.cs` | 把摘要、檢討表的 Type 彙總、`ReviewMarkupPlan` 畫出來的紅色標示與區劃底色、規則版本／時間／執行狀態填進四個圖例區（P4-T03） |
+| `ReviewMarkupColors` | `../Reviews/ReviewMarkupColors.cs` | 檢討視圖唯一會自己上的顏色（未符合＝`#FF0000`）；Revit 標示器與圖例共用同一個值 |
+| `ReviewRunStateText` | `../Reviews/ReviewReadableText.cs` | 執行狀態的中文（執行中／已完成／已取消／執行失敗），SPEC §12.2 要印在圖上 |
 | `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴 |
 
 名稱沿用 `Application/WriteBack/ReviewOutputNaming`（新增 `Sheet`、`Legend`、`SheetNumber`）。
@@ -141,6 +144,31 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 - **人工覆寫的列可以沒有數字，但一定有理由**。覆寫常常正是因為量不到東西，所以
   `ReviewSummaryRow` 的「有判定就要印數字」守門對 `verdictIsManual` 讓路——代價是這種列一律要通過
   理由守門（含 `符合` 狀態），因為那行理由就是它全部的依據。
+
+#### 6.2.1 圖例內容（P4-T03）
+
+- **圖例不自己判定、也不自己算第二套數字**。狀態與統計一律取檢討表的 `ReviewTableGroup`，
+  數字與比較符號一律取 `ReviewSummaryRow`（用 `ResultId` 對上，不靠位置），精度因此自動跟著摘要。
+  同一張圖紙上的圖例與摘要互相矛盾，比沒有圖例更糟。
+- **`構件防火時效` 只按 Type 彙總**（SPEC §11.5 第 7 項明文）。400 面牆六種 Type 就是六列；
+  列的順序改用 `ReviewTableGroup.Label`（類別→Type 名稱）排序，而不是跑檢討時遇到的順序——
+  排序不是判定，而使用者要拿這次的圖例跟上一次的印出來比對（P4-T03「重跑更新既有內容」）。
+- **一個 Type 在不同區劃可能被要求不同時效，就把它們都印出來**，不挑一個：只印其中一個會被讀成
+  全部都是那個要求。超過三種改印「等 n 種」，沒有值的印「—」並排在最後。
+- **一個 Type 的各列符號不一致時不印符號**，改印「設計 x／法規要求 y」只說明哪個值是哪個。
+  推定來的符號（1.1 run）在 Type 列上也要標註「比較符號依檢討項目推定」：這一列正是使用者
+  拿來跟性能認證書核對的那一列，方向就是它全部的主張。
+- **顏色說明只說明這張圖上真的有的顏色**。有 `ReviewMarkupPlan` 時逐類列出並報數量（區劃填滿區域、
+  元素顯示覆寫、立面層間帶），沒有時退用與 `ReviewMarkupPlan.Build` 相同的條件：**未過期**的未符合。
+  過期的未符合從來不會被畫（SPEC §13.1），圖例若還解釋紅色，就是叫人去找一個不存在的標示。
+  其餘五態不上色，所以圖例不提——它們逐列寫在上面的摘要區。
+- **`#FF0000` 只定義一次**（`ReviewMarkupColors.Fail`，放在 Application）。原本紅色寫在
+  `RevitReviewViewMarker` 裡，圖例要解釋顏色就得抄一份；抄錯的後果是圖例說的顏色跟圖上畫的不同。
+- **區劃底色按區劃而非按 Area 列**：一個區劃切成數塊會有數個 Area，名稱與顏色相同
+  （`ColorSchemeEntries` 也是這樣摺疊）。只列本工作包檢討過的區劃（比對 `ZoneId`），
+  並同時印出色碼，讓黑白輸出也讀得出對應。
+- **過期與推定符號兩句話用摘要自己的字**（`ReviewSummary.StalenessNote`、`InferredComparatorsNote`，
+  由 `Notes` 組起來）。圖例與摘要下方的註記若各寫一句，同一張圖紙會出現兩種說法。
 
 ### 6.3 待定
 
