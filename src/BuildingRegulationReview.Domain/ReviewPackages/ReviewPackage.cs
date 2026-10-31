@@ -101,6 +101,43 @@ public sealed class ReviewPackage
     }
 
     /// <summary>
+    /// Records the legend views the 圖說 prints (spec 12.2). The whole list is replaced rather than
+    /// added to: the plan that produced it already decided which views the package keeps and which
+    /// of its own leftovers it is done with, and a package that could only ever accumulate ids would
+    /// carry every cancelled run's legend for ever.
+    /// </summary>
+    /// <remarks>
+    /// Passing nothing is how a package stops remembering a legend the user deleted — the plan
+    /// reports those as forgotten — so an empty list is allowed where
+    /// <see cref="WithDraftingView"/> insists on an id. The order is kept: the first id is the
+    /// legend an update rewrites, the rest are leftovers to tidy.
+    /// </remarks>
+    public ReviewPackage WithLegendViews(IEnumerable<string>? legendViewUniqueIds, DateTime? updatedAtUtc = null) =>
+        new ReviewPackage(
+            PackageId, SourceFloorPlanUniqueId, LevelUniqueId, AreaSchemeUniqueId,
+            AreaPlanUniqueId, DraftingViewUniqueId, legendViewUniqueIds, SheetUniqueId,
+            GeneratedElementUniqueIds, BoundaryRevision, RuleSetId, RuleSetVersion,
+            LastReviewRunId, Status, updatedAtUtc);
+
+    /// <summary>
+    /// Records the sheet the 圖說 is assembled on (spec 12.3). Found by UniqueId on every later run
+    /// for the same reason the Drafting View is: a sheet the user renamed or renumbered is still
+    /// this package's sheet, and the next run updates it instead of adding a second
+    /// (spec 12.4「重跑不新增重複 Sheet」).
+    /// </summary>
+    public ReviewPackage WithSheet(string sheetUniqueId, DateTime? updatedAtUtc = null)
+    {
+        if (string.IsNullOrWhiteSpace(sheetUniqueId))
+            throw new ArgumentException("Sheet UniqueId is required.", nameof(sheetUniqueId));
+
+        return new ReviewPackage(
+            PackageId, SourceFloorPlanUniqueId, LevelUniqueId, AreaSchemeUniqueId,
+            AreaPlanUniqueId, DraftingViewUniqueId, LegendViewUniqueIds, sheetUniqueId,
+            GeneratedElementUniqueIds, BoundaryRevision, RuleSetId, RuleSetVersion,
+            LastReviewRunId, Status, updatedAtUtc);
+    }
+
+    /// <summary>
     /// Moves the package to the state one pass through the review left it in (spec 13). The status
     /// and the boundary revision travel together because they answer one question between them:
     /// what the package is, and which version of its boundaries that answer is about.

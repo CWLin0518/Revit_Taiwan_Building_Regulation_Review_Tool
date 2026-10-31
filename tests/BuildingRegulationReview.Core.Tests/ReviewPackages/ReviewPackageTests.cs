@@ -56,6 +56,61 @@ public sealed class ReviewPackageTests
     }
 
     [Fact]
+    public void With_legend_views_replaces_the_list_and_keeps_everything_else()
+    {
+        // Spec 12.2 / P4-T04: LegendUpdatePlan has already decided which ids the package keeps —
+        // including the ones it should stop remembering — so the whole list is replaced. A package
+        // that could only ever add would carry every cancelled run's legend for ever.
+        var original = new ReviewPackage(Guid.NewGuid(), "source", "level", "scheme", "area", "draft",
+            new[] { "legend-a", "legend-b" }, "sheet", boundaryRevision: 3);
+
+        var updated = original.WithLegendViews(new[] { " legend-c ", "legend-c", "", "legend-a" });
+
+        Assert.Equal(new[] { "legend-c", "legend-a" }, updated.LegendViewUniqueIds);
+        Assert.Equal(original.PackageId, updated.PackageId);
+        Assert.Equal(original.DraftingViewUniqueId, updated.DraftingViewUniqueId);
+        Assert.Equal(original.SheetUniqueId, updated.SheetUniqueId);
+        Assert.Equal(original.BoundaryRevision, updated.BoundaryRevision);
+        Assert.Equal(original.Status, updated.Status);
+    }
+
+    [Fact]
+    public void With_legend_views_accepts_nothing_because_forgetting_a_deleted_legend_is_the_point()
+    {
+        var original = new ReviewPackage(Guid.NewGuid(), "source", "level", "scheme", "area",
+            legendViewUniqueIds: new[] { "legend-a" });
+
+        Assert.Empty(original.WithLegendViews(null).LegendViewUniqueIds);
+        Assert.Empty(original.WithLegendViews(Array.Empty<string>()).LegendViewUniqueIds);
+    }
+
+    [Fact]
+    public void With_sheet_records_the_identity_and_keeps_everything_else()
+    {
+        // Spec 12.4「重跑不新增重複 Sheet」: the sheet is found by UniqueId next run, so a user who
+        // renamed or renumbered it keeps their name and the package keeps the sheet.
+        var original = new ReviewPackage(Guid.NewGuid(), "source", "level", "scheme", "area", "draft",
+            new[] { "legend-a" }, boundaryRevision: 3);
+
+        var updated = original.WithSheet(" sheet-1 ");
+
+        Assert.Equal("sheet-1", updated.SheetUniqueId);
+        Assert.Equal(original.PackageId, updated.PackageId);
+        Assert.Equal(original.DraftingViewUniqueId, updated.DraftingViewUniqueId);
+        Assert.Equal(original.LegendViewUniqueIds, updated.LegendViewUniqueIds);
+        Assert.Equal(original.BoundaryRevision, updated.BoundaryRevision);
+        Assert.Equal(original.Status, updated.Status);
+    }
+
+    [Fact]
+    public void With_sheet_rejects_an_identity_that_is_not_one()
+    {
+        var package = new ReviewPackage(Guid.NewGuid(), "source", "level", "scheme", "area");
+
+        Assert.Throws<ArgumentException>(() => package.WithSheet("  "));
+    }
+
+    [Fact]
     public void With_progress_moves_the_status_and_keeps_everything_else()
     {
         var original = new ReviewPackage(Guid.NewGuid(), "source", "level", "scheme", "area", "draft",

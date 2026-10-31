@@ -23,6 +23,7 @@ public class ManagedOutputTests
     [InlineData(ManagedOutputKind.ColorFillScheme)]
     [InlineData(ManagedOutputKind.ReviewView)]
     [InlineData(ManagedOutputKind.Legend)]
+    [InlineData(ManagedOutputKind.Sheet)]
     public void ATokenSurvivesTheRoundTrip(ManagedOutputKind kind)
     {
         var key = new ManagedOutputKey(PackageId, kind);
@@ -87,6 +88,45 @@ public class ManagedOutputTests
         Assert.True(ManagedOutputKey.TryParse("BCROUT/11111111222233334444555555555555/draftingview", out var parsed));
         Assert.Equal(ManagedOutputKind.DraftingView, parsed.Kind);
         Assert.Equal(string.Empty, parsed.Subject);
+    }
+
+    [Theory]
+    [InlineData(ManagedOutputKind.DraftingView, "draftingview")]
+    [InlineData(ManagedOutputKind.ColorFillScheme, "colorscheme")]
+    [InlineData(ManagedOutputKind.ReviewView, "reviewview")]
+    [InlineData(ManagedOutputKind.Legend, "legend")]
+    [InlineData(ManagedOutputKind.CurtainWallElevation, "curtainwallelevation")]
+    [InlineData(ManagedOutputKind.Sheet, "sheet")]
+    public void EveryReleasedKindKeepsTheExactTokenItWasReleasedWith(ManagedOutputKind kind, string token)
+    {
+        // The tokens are written into models the tool no longer controls, so renaming one would
+        // orphan every output already marked with it and the next run would build a second of
+        // everything. Spelling them out here — rather than only round-tripping them, which a
+        // renamed pair of switches would still pass — is what makes that rename fail at build time.
+        var key = ManagedOutputKey.HasSubject(kind)
+            ? new ManagedOutputKey(PackageId, kind, CurtainWallUniqueId)
+            : new ManagedOutputKey(PackageId, kind);
+
+        var expected = "BCROUT/" + PackageId.ToString("N") + "/" + token;
+        if (ManagedOutputKey.HasSubject(kind)) expected += "/" + CurtainWallUniqueId;
+
+        Assert.Equal(expected, key.ToToken());
+    }
+
+    [Fact]
+    public void TheSheetAndTheLegendOfOnePackageAreDifferentContainers()
+    {
+        // P4-T04 decided the sheet is marked the same way the legend is (ARCHITECTURE §6.3), so the
+        // two marks of one package have to be distinguishable: a sheet read as a legend would be
+        // rewritten as one.
+        var sheet = new ManagedOutputKey(PackageId, ManagedOutputKind.Sheet);
+        var legend = new ManagedOutputKey(PackageId, ManagedOutputKind.Legend);
+
+        Assert.NotEqual(sheet, legend);
+        Assert.NotEqual(sheet.ToToken(), legend.ToToken());
+        Assert.Equal(string.Empty, sheet.Subject);
+        Assert.True(ManagedOwnership.BelongsTo(sheet.ToToken(), PackageId));
+        Assert.False(ManagedOwnership.BelongsTo(sheet.ToToken(), OtherPackageId));
     }
 
     [Fact]
@@ -197,6 +237,7 @@ public class ManagedOutputTests
     [InlineData(ManagedOutputKind.ReviewView, "防火檢討視圖")]
     [InlineData(ManagedOutputKind.Legend, "防火檢討圖例")]
     [InlineData(ManagedOutputKind.CurtainWallElevation, "帷幕牆檢討立面")]
+    [InlineData(ManagedOutputKind.Sheet, "防火檢討圖說圖紙")]
     public void EachKindHasANameTheUserWouldRecognise(ManagedOutputKind kind, string expected)
     {
         Assert.Equal(expected, ManagedOutputKey.Describe(kind));

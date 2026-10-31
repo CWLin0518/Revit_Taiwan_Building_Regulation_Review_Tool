@@ -72,6 +72,7 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `LegendTemplateChoice`、`LegendHostKind`、`LegendTemplateOption`、`LegendHostAvailability` | `LegendTemplateChoice.cs` | 圖例要放在哪種視圖（圖例視圖／退用繪圖視圖）、要套哪個 View Template，以及每一種 fallback 的明確警告（P4-T03） |
 | `LegendContent` | `LegendContent.cs` | 一份圖例「說了什麼」：印出的行＋色塊，兩邊同樣正規化，供重跑比對 |
 | `LegendUpdatePlan`、`LegendUpdateStep`、`ExistingLegendView` | `LegendUpdatePlan.cs` | 重跑時的 Create／Update／Unchanged／Remove 步驟、需人工處理項與「工作包記得但已不存在」的 UniqueId（P4-T03） |
+| `SheetTitleBlockChoice`、`SheetTitleBlockResolution`、`SheetTitleBlockOption` | `SheetTitleBlockChoice.cs` | 圖紙要用哪一個圖框（設定指定／由專案決定／專案沒有圖框），以及每一種 fallback 的明確警告（P4-T04） |
 | `ReviewMarkupColors` | `../Reviews/ReviewMarkupColors.cs` | 檢討視圖唯一會自己上的顏色（未符合＝`#FF0000`）；Revit 標示器與圖例共用同一個值 |
 | `ReviewRunStateText` | `../Reviews/ReviewReadableText.cs` | 執行狀態的中文（執行中／已完成／已取消／執行失敗），SPEC §12.2 要印在圖上 |
 | `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴 |
@@ -227,17 +228,40 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   `ManagedOutputKey` 本來就是「一個工作包一份的容器」用的鍵，不要求 Zone ID，圖例正好是這種東西；
   一個工作包一份，所以 `HasSubject` 為 false。既有 token 的格式不變，新增種類是純增加。
 
+#### 6.2.3 圖紙的受管理標記與圖框（P4-T04）
+
+- **圖紙的受管理標記走 `ManagedOutputKey` 的新種類 `Sheet`（token `sheet`），不是只靠
+  `ReviewPackage.SheetUniqueId` 單獨認**（§6.3 原本待定，2026-10-31 定案）。兩者都要，各管一件事：
+  `SheetUniqueId` 是「這個工作包的圖紙是哪一張」，標記是「這張圖紙是不是本工具做的」。只有前者時，
+  使用者自己做了一張同名圖紙、或工作包的記錄因取消的執行而對不上，重跑就會去改寫不屬於自己的圖紙；
+  這與圖例、面積色彩配置用標記的理由完全相同，所以不另立一套。一個工作包一張圖紙，`HasSubject` 為 false。
+  新種類加在 enum **最後面**，既有五個 token 一字未改（持久化只走 token 字串）。
+- **圖框的決定與圖框的幾何分開**：`SheetTitleBlockChoice` 只決定「用哪一個圖框」（設定指定／由專案
+  決定／專案沒有圖框），不帶紙張尺寸。紙張大小與圖框保留區都要從真正的族群量，量到之後必須
+  **成對**交給 `SheetLayoutTemplate.WithPaper` 與 `WithReserved`（`WithPaper` 會丟掉既有保留區，
+  只改紙張尺寸就會讓內容排到圖框上去），所以整個量測留在 Revit 端一次做完，不在這裡先湊半套。
+- **圖框名稱是一個字串，因為設定就是一個字串**。Revit 的圖框是 `FamilySymbol`（有族群名也有類型名），
+  專案裡的人把哪一個、或哪種組合叫做「A1 圖框」是專案慣例，不是這一層能決定的事；Adapter 在
+  `DocumentationSettings.TitleBlockTypeName` 與 `SheetTitleBlockOption.Name` 兩邊用同一種拼法，
+  警告再把它原字引回去，對不上時看得見而不是莫名其妙。
+- **指定的圖框找不到時不阻擋圖紙，只退回「由專案決定」並警告**。圖例與圖紙在這點不同：
+  圖例在專案連一種可用視圖都沒有時真的無處可畫（`LegendTemplateChoice.CanCreate`），
+  而圖紙沒有圖框照樣建得起來，所以 `SheetTitleBlockChoice` 沒有 `CanCreate`。
+  只差大小寫時沿用並說一句；有數個只差大小寫的同名圖框時**不猜**，退回由專案決定。
+  設定留空不是警告——那正是 `DocumentationSettings.TitleBlockTypeName` 留空的意思（由 Adapter 挑並回報）。
+- **`ReviewPackage.WithLegendViews` 整份取代、不累加**：`LegendUpdatePlan` 已經算出這次工作包要記住
+  哪些 id（含該忘掉的 `ForgottenUniqueIds`），只能累加的工作包會永遠帶著每一次取消執行留下的圖例。
+  因此它允許傳空（忘掉被刪掉的圖例正是用途之一），而 `WithSheet` 與 `WithDraftingView` 一樣要求有 id。
+
 ### 6.3 待定
 
 - 摘要列的理由長度上限：目前不截斷，整句 `說明` 都進 `ReviewSummaryRow.Reason`（第79條之4 外牆那幾
   句有數百字）。斷行與截斷屬版面問題，P4-T04 做預覽與排版時一併決定，不在這裡先挑一個數字。
 - `ReviewSummary` 還沒有圖說專屬的 MCP 工具可讓代理讀到（原則 1）。`fire_review_get_results` 的
   每一列已補 `comparator`，但整份摘要（含註記、總狀態）要等 P4-T05 的 `fire_review_document_*`。
-- Sheet 的受管理標記：圖例已定案用 `ManagedOutputKey` 的 `Legend` 種類（§6.2.2），圖紙照同一條路
-  走（再加一個種類）或由 `ReviewPackage.SheetUniqueId` 單獨認，P4-T04 決定。
-- `ReviewPackage` 目前只有 `LegendViewUniqueIds`、`SheetUniqueId` 欄位，還沒有對應的
-  `WithLegendViews`／`WithSheet`，P4-T04 補（`LegendUpdatePlan.RequiresPackageUpdate`
-  已經在回報「這次要不要寫回工作包」）。
+- 圖紙與視埠的重跑計畫（`SheetAssemblyPlan`：圖紙本身與每個視埠的 Create／Update／Unchanged／Remove、
+  保留人工位置、別人加在同一張圖紙上的視埠怎麼處置）尚未實作，是 P4-T04 的下一步。
+  §6.2.3 已定案的只有受管理標記、圖框選擇與工作包的寫回方法。
 - 圖例的既有內容要由 Adapter 怎麼讀回來（`LegendContent.Of` 的那幾行字與色塊從哪些 Revit 元素來）
   屬 Revit 端，P4-T04 定。兩邊對不起來的後果只是每次重跑都改寫一次（冪等，不會壞圖），
   但那也等於 Unchanged 永遠不出現，屆時要實測確認。

@@ -37,7 +37,19 @@ public enum ManagedOutputKind
     /// is a stretch of a façade, not a plan outline, so it needs a view looking at that façade; there
     /// is one per curtain wall, named by the wall's UniqueId in the key's subject.
     /// </summary>
-    CurtainWallElevation
+    CurtainWallElevation,
+
+    /// <summary>
+    /// The 圖說 sheet the plan, the 單線圖 and the legend are placed on (spec 12.3). There is one per
+    /// package and <c>ReviewPackage.SheetUniqueId</c> records it, exactly as
+    /// <c>DraftingViewUniqueId</c> records the Drafting View — and, exactly as there, the mark is
+    /// what an update consults before it rewrites anything: a sheet the package no longer remembers,
+    /// or one the user built themselves and happened to name the same, is not this tool's to
+    /// re-arrange. Added last because a released token is never renumbered; the order of this enum
+    /// is not what is persisted (<see cref="ManagedOutputKey.ToToken"/> writes the token string),
+    /// but new kinds still only ever go on the end.
+    /// </summary>
+    Sheet
 }
 
 /// <summary>
@@ -152,6 +164,7 @@ public readonly struct ManagedOutputKey : IEquatable<ManagedOutputKey>
         ManagedOutputKind.ReviewView => "防火檢討視圖",
         ManagedOutputKind.Legend => "防火檢討圖例",
         ManagedOutputKind.CurtainWallElevation => "帷幕牆檢討立面",
+        ManagedOutputKind.Sheet => "防火檢討圖說圖紙",
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
@@ -163,6 +176,7 @@ public readonly struct ManagedOutputKey : IEquatable<ManagedOutputKey>
         ManagedOutputKind.ReviewView => false,
         ManagedOutputKind.Legend => false,
         ManagedOutputKind.CurtainWallElevation => true,
+        ManagedOutputKind.Sheet => false,
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
@@ -173,6 +187,7 @@ public readonly struct ManagedOutputKey : IEquatable<ManagedOutputKey>
         ManagedOutputKind.ReviewView => "reviewview",
         ManagedOutputKind.Legend => "legend",
         ManagedOutputKind.CurtainWallElevation => "curtainwallelevation",
+        ManagedOutputKind.Sheet => "sheet",
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
@@ -185,6 +200,7 @@ public readonly struct ManagedOutputKey : IEquatable<ManagedOutputKey>
             case "reviewview": kind = ManagedOutputKind.ReviewView; return true;
             case "legend": kind = ManagedOutputKind.Legend; return true;
             case "curtainwallelevation": kind = ManagedOutputKind.CurtainWallElevation; return true;
+            case "sheet": kind = ManagedOutputKind.Sheet; return true;
             default: kind = default; return false;
         }
     }
