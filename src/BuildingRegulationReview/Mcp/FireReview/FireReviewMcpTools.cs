@@ -6,12 +6,14 @@ using System.Threading;
 using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using BuildingRegulationReview.Application.Checks;
+using BuildingRegulationReview.Application.Documentation;
 using BuildingRegulationReview.Application.Parameters;
 using BuildingRegulationReview.Application.Reviews;
 using BuildingRegulationReview.Domain.Reviews;
 using BuildingRegulationReview.FireReview;
 using BuildingRegulationReview.Mcp.Json;
 using BuildingRegulationReview.Mcp.Tools;
+using BuildingRegulationReview.Revit.Documentation;
 using BuildingRegulationReview.Revit.Parameters;
 
 namespace BuildingRegulationReview.Mcp.FireReview
@@ -36,7 +38,10 @@ namespace BuildingRegulationReview.Mcp.FireReview
             new CheckTool(_dispatcher),
             new RunTool(_dispatcher),
             new GetResultsTool(_dispatcher),
-            new DescribeResultTool(_dispatcher)
+            new DescribeResultTool(_dispatcher),
+            new DocumentCheckTool(_dispatcher),
+            new DocumentRunTool(_dispatcher),
+            new DocumentOutputTool(_dispatcher)
         };
 
         // ---- shared argument handling -------------------------------------------------------
@@ -434,6 +439,195 @@ namespace BuildingRegulationReview.Mcp.FireReview
                     ["sections"] = FireReviewJson.Detail(sections),
                     ["text"] = ReviewEntryReport.ToText(sections)
                 }, ReviewEntryReport.Headline(entry, mark));
+            }
+        }
+
+        // ---- 製作圖說 (spec 12) --------------------------------------------------------------
+
+        // Why 圖說製作 is three tools and not one: whether a stored run may be documented is a
+        // question with an answer and no side effects (DocumentCheckTool), producing the 圖說 writes
+        // views and a sheet (DocumentRunTool), and what is in the model now is neither — it is what
+        // the agent has to read back to tell a rerun that updated one sheet from a rerun that built a
+        // second (DocumentOutputTool).
+
+        private const string DocumentLineLimitDescription =
+            "報告的每一個區塊最多回傳幾行。lineCount 與 truncated 永遠說出全部有幾行；要看完整內容就把這個值開大。";
+
+        private static JsonObject DocumentLineLimitSchema() => JsonSchema.Integer(
+            DocumentLineLimitDescription, 0, 500, DocumentLineLimit);
+
+        /// <summary>
+        /// 逐項結果 prints one line per thing the assembly did and 註記 one per decision the run made
+        /// for itself, so a whole report is readable but crowds out the fields around it. Twenty
+        /// covers a normal three-viewport sheet whole.
+        /// </summary>
+        private const int DocumentLineLimit = 20;
+
+        private sealed class DocumentCheckTool : RevitMcpTool
+        {
+            public DocumentCheckTool(RevitMcpDispatcher dispatcher) : base(dispatcher) { }
+
+            public override string Name => "fire_review_document_check";
+            public override string Title => "檢討圖說製作前置檢查";
+
+            public override string Description =>
+                "與「圖說製作」視窗開啟時相同：讀取套件最近一次的檢討結果，回傳能不能產生圖說（canIssue）、" +
+                "能不能預覽（canPreview）與不能的理由，以及圖紙會印出的檢討摘要（總狀態、各檢討項目統計、規則版本、需更新的理由）。" +
+                "沒有檢討紀錄或上次檢討未完成時不能產生也不能預覽；結果已過期時只能預覽，不能產生正式圖說。" +
+                "不會建立任何視圖或圖紙。";
+
+            public override JsonObject InputSchema => JsonSchema.Object(new JsonObject
+            {
+                ["packageId"] = PackageIdSchema(),
+                ["logLimit"] = LogLimitSchema()
+            });
+
+            // 與 fire_review_check 相同：前置掃描會把「需更新」等狀態寫回套件，所以不是 readOnly。
+            public override McpToolAnnotations Annotations => McpToolAnnotations.Updates;
+            protected override TimeSpan RunTimeout => TimeSpan.FromMinutes(10);
+
+            protected override McpToolResult Execute(UIApplication application, McpToolArguments arguments, CancellationToken cancellation)
+            {
+                var document = RequireProject(application);
+                var package = ResolvePackage(document, arguments);
+
+                // acceptRuleSetUpdate 固定 false（與視窗相同）：圖說製作印的是已儲存的檢討結果，
+                // 要不要改用目前的規則版本是「開始檢討」才該問的事。
+                var scan = Scan(document, package.PackageId, acceptRuleSetUpdate: false);
+                var reading = FireReviewDocumentModel.Read(scan, DocumentationSettings.Default);
+
+                var result = new JsonObject
+                {
+                    ["package"] = FireReviewJson.Package(scan.Package, scan.PackageLabel),
+                    ["eligibility"] = FireReviewDocumentJson.Eligibility(reading)
+                };
+                AddLog(result, LogLimit(arguments), scan.Log);
+
+                return McpToolResult.Success(result,
+                    reading.Reason ?? "這個工作包的檢討結果可以產生圖說：" + reading.Summary);
+            }
+        }
+
+        private sealed class DocumentRunTool : RevitMcpTool
+        {
+            public DocumentRunTool(RevitMcpDispatcher dispatcher) : base(dispatcher) { }
+
+            public override string Name => "fire_review_document_run";
+            public override string Title => "產生防火檢討圖說";
+
+            public override string Description =>
+                "與「圖說製作」視窗的「預覽」／「產生圖說」相同：由套件最近一次的檢討結果做出檢討摘要與圖例，" +
+                "把圖例畫進圖例視圖，再把檢討平面圖、圖例與區劃單線圖排上一張檢討圖紙；整段算一個復原步驟。" +
+                "重跑會更新同一張圖紙與同一個圖例視圖，不會新增重複的。" +
+                "dryRun 預設為 true：照常計算並回傳完整報告，結束後整批復原，模型（含新建的圖例視圖與圖紙）完全不變；" +
+                "要真的寫進模型必須明確傳 dryRun=false。" +
+                "檢討結果已過期時只能 dryRun；未完成或沒有檢討紀錄時兩者都不行，理由在 report.headline。";
+
+            public override JsonObject InputSchema => JsonSchema.Object(new JsonObject
+            {
+                ["packageId"] = PackageIdSchema(),
+                ["dryRun"] = JsonSchema.Boolean(
+                    "只計算不留下任何變更（預設）。false 才會建立或更新圖例視圖與圖紙。", true),
+                ["relayout"] = JsonSchema.Boolean(
+                    "視窗的「重新排版」勾選框：true 時圖紙上的視埠一律照圖框樣板重新擺放；false（預設）保留先前手動移動過的視埠位置。", false),
+                ["lineLimit"] = DocumentLineLimitSchema()
+            });
+
+            public override McpToolAnnotations Annotations => McpToolAnnotations.Updates;
+            protected override TimeSpan RunTimeout => TimeSpan.FromMinutes(10);
+
+            protected override McpToolResult Execute(UIApplication application, McpToolArguments arguments, CancellationToken cancellation)
+            {
+                var document = RequireProject(application);
+                var package = ResolvePackage(document, arguments);
+                var dryRun = arguments.OptionalBool("dryRun", true);
+                var mode = arguments.OptionalBool("relayout", false)
+                    ? SheetLayoutMode.Relayout
+                    : SheetLayoutMode.KeepManualPositions;
+                var lineLimit = arguments.OptionalInt("lineLimit", DocumentLineLimit, 0, 500);
+
+                var scan = Scan(document, package.PackageId, acceptRuleSetUpdate: false);
+
+                // 這裡刻意不用基底的 WithDryRun：FireReviewDocumentModel.Produce 自己有一個外層
+                // TransactionGroup，dryRun 由它復原。外面再包一層只是多一個 group，而且圖例必須先
+                // commit 才能放上圖紙，那段邏輯只在 use case 裡成立。
+                var produced = FireReviewDocumentModel.TryProduce(document, scan, DocumentationSettings.Default, mode, dryRun);
+
+                var report = DocumentationReport.Of(
+                    produced.Blocked, produced.IsPreview, produced.Summary,
+                    produced.Sheet, produced.Notes, produced.Layout, produced.Saved);
+
+                var result = new JsonObject
+                {
+                    ["package"] = FireReviewJson.Package(scan.Package, scan.PackageLabel),
+                    ["dryRun"] = dryRun,
+                    ["relayout"] = mode == SheetLayoutMode.Relayout,
+                    ["report"] = FireReviewDocumentJson.Report(report, lineLimit, includeText: false),
+                    ["produced"] = FireReviewDocumentJson.Produced(produced)
+                };
+
+                if (produced.Blocked != null) return McpToolResult.Failure(produced.Blocked, result);
+
+                // 圖紙組裝有失敗的項目時回 Failure：模型可能已經留下一半的結果（use case 只在例外時
+                // 整批復原），所以不能讓代理把它讀成做完了。dryRun 不看 IsComplete——試跑永遠不完整。
+                if (produced.Sheet != null && (produced.Sheet.IsStopped || produced.Sheet.FailedCount > 0))
+                    return McpToolResult.Failure(report.Headline, result);
+
+                return McpToolResult.Success(result,
+                    (dryRun ? "〔試跑，已復原〕" : string.Empty) + report.Headline);
+            }
+        }
+
+        private sealed class DocumentOutputTool : RevitMcpTool
+        {
+            public DocumentOutputTool(RevitMcpDispatcher dispatcher) : base(dispatcher) { }
+
+            public override string Name => "fire_review_document_get_output";
+            public override string Title => "讀取檢討圖說產出";
+
+            public override string Description =>
+                "讀回這個套件目前在模型裡的圖說產出：它記住的圖紙與圖例視圖 UniqueId，以及實際找到的圖紙" +
+                "（圖號、名稱、圖框、每一個視埠的視圖與位置）與圖例視圖（名稱、行數、色塊數）。" +
+                "missingLegendUniqueIds 是記住了但已被刪除的圖例。" +
+                "用來確認 fire_review_document_run 或面板按鈕真的做了什麼、重跑是更新同一張圖紙而不是另建一張。" +
+                "不會修改模型，也不會重算圖說。";
+
+            public override JsonObject InputSchema => JsonSchema.Object(new JsonObject
+            {
+                ["packageId"] = PackageIdSchema()
+            });
+
+            public override McpToolAnnotations Annotations => McpToolAnnotations.ReadOnly;
+
+            protected override McpToolResult Execute(UIApplication application, McpToolArguments arguments, CancellationToken cancellation)
+            {
+                var document = RequireProject(application);
+                var resolution = ResolvePackage(document, arguments);
+                var package = resolution.Packages.Package(resolution.PackageId)
+                    ?? throw new McpToolException("找不到這個檢討套件的紀錄，它可能已經不在模型中。");
+
+                var notes = new DocumentationNotes();
+
+                // 空的 slot 對照表：那個參數只用來判斷「哪些視埠被使用者手動移動過」，而那要有本次的排版
+                // 才知道。這裡只要讀回圖紙本身（圖號、圖框、視埠），不重算任何排版。
+                var readback = new RevitSheetWriter(document).Read(
+                    package, new Dictionary<string, ElementId>(StringComparer.Ordinal), notes);
+                var legends = new RevitLegendWriter(document).Read(package);
+
+                var existing = FireReviewDocumentJson.Existing(package, readback.Existing, legends, notes.Notes);
+                var result = new JsonObject
+                {
+                    ["package"] = FireReviewJson.Package(package, FireReviewModel.LabelOf(document, package)),
+                    ["existing"] = existing
+                };
+
+                var sheet = readback.Existing;
+                var summary = sheet == null
+                    ? "這個工作包目前沒有檢討圖紙。"
+                    : $"圖紙「{sheet.Number} {sheet.Name}」：{sheet.Viewports.Count} 個視埠" +
+                      (sheet.IsManaged ? "，由本工具建立（重跑會更新這一張）。" : "，沒有本工具的標記（重跑會另建一張）。");
+
+                return McpToolResult.Success(result, summary + $" 圖例視圖 {legends.Count} 個。");
             }
         }
 

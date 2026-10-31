@@ -61,6 +61,9 @@ MCP 工具只是薄殼，做三件事：讀參數、呼叫 use case、把結果�
 | 檢討表 | `ReviewTable`、`ReviewTableFilter` | `fire_review_get_results` → 同左 |
 | 明細 | `ReviewEntryReport.Describe` | `fire_review_describe_result` → 同左 |
 | 批次設定 | 面板 → `FireReviewParameterDraft` → `RevitFireReviewParameterWriter` | `fire_review_set_parameters` → 同左 |
+| 圖說能不能產生 | `FireReviewDocumentWindow.RequestScan` → `FireReviewDocumentModel.Read` | `fire_review_document_check` → 同左 |
+| 產生圖說 | `FireReviewDocumentWindow` 的「預覽」／「產生圖說」 → `FireReviewDocumentModel.TryProduce` | `fire_review_document_run` → 同左 |
+| 圖說報告的用字 | `DocumentationReport.Of` | 同左（兩邊共用，不另寫一套用字） |
 
 ---
 
@@ -189,8 +192,13 @@ HTTP 200 application/json
 | `fire_review_run` | W | 開始檢討：檢查 → 檢討 → 儲存 → 標示檢討視圖；支援 `dryRun`；回傳總狀態、統計與篩選後的項目；日誌筆數用 `logLimit` |
 | `fire_review_get_results` | U | 最近一次的檢討表，並依目前模型標示需更新（`checkFreshness`，預設 true）；可篩選；每一列含 `comparator`（規則所用的比較符號，如 `≦`；`null` 表示該結果沒有比較，或是 1.1 以前存的 run 沒記錄） |
 | `fire_review_describe_result` | U | 單一項目的完整明細，內容與視窗「複製明細」相同（`checkFreshness` 預設 false） |
+| `fire_review_document_check` | U | 圖說製作的前置檢查：`eligibility`（`canIssue`／`canPreview`／`blocked`／`staleBlock`／`reason`）與圖紙會印的檢討摘要；不建立任何視圖或圖紙 |
+| `fire_review_document_run` | W | 產生圖說：檢討摘要與圖例 → 畫進圖例視圖 → 排上檢討圖紙，整段一個復原步驟；**`dryRun` 預設 true**；回傳 `report`（與視窗同一份報告）與 `produced`（圖紙、圖例、排版的 UniqueId 與毫米值） |
+| `fire_review_document_get_output` | R | 讀回目前模型裡的圖說產出：套件記住的 UniqueId、實際找到的圖紙（圖號、圖框、視埠）與圖例視圖，以及 `missingLegendUniqueIds`（記住了但已被刪除的） |
 
-`fire_review_check`、`get_results`、`describe_result` 標為 U，是因為它們和視窗開啟時一樣，會把「需更新」等判定寫回套件，但不會產生新的檢討結果。
+`fire_review_check`、`get_results`、`describe_result`、`document_check` 標為 U，是因為它們和視窗開啟時一樣，會把「需更新」等判定寫回套件，但不會產生新的檢討結果或圖說。
+
+`fire_review_document_run` 的 `dryRun` **預設是 true**，和 `fire_review_run`、`fire_review_set_parameters`（預設 false）不同：它建立的是圖例視圖與圖紙這類使用者會在專案瀏覽器裡看到的東西，所以要寫進模型必須明確傳 `dryRun=false`。回傳一律回報 `dryRun` 的實際值。
 
 `checkFreshness=true` 會重跑一次前置掃描，大模型可能要數十秒。逐項查看明細時，用預設的 false 直接讀取儲存的結果會快很多，但不會標示需更新；需要「與視窗逐字相同」時，再設為 true。
 
@@ -268,6 +276,12 @@ HTTP 200 application/json
 8. fire_review_run                       → 儲存並標示
 9. fire_review_get_results      statuses=["Fail"]
 10. fire_review_describe_result resultId=… → 逐項核對條文、實際值與要求值
+11. fire_review_document_check            → canIssue=true？過期的話只有 canPreview
+12. fire_review_document_run              → 預設 dryRun=true：看完整報告，模型不變
+13. fire_review_document_run    dryRun=false → 實際建立圖例視圖與檢討圖紙
+14. fire_review_document_get_output       → 圖號、圖框與視埠是否與第 13 步的回報一致
+15. fire_review_document_run    dryRun=false → 再跑一次，確認更新同一張圖紙而不是另建一張
+                                            （第 14 步再讀一次，`sheet.uniqueId` 應該沒變）
 ```
 
 開發時可以把驗證要點寫成測試案例，例如「這個 RC 牆類型推定為 2h；某個區劃面積超過上限要判未符合」，再請代理照上面的流程跑一次，逐項回報是否符合。

@@ -1,0 +1,247 @@
+using System.Collections.Generic;
+using System.Linq;
+using BuildingRegulationReview.Application.Documentation;
+using BuildingRegulationReview.Application.Reviews;
+using BuildingRegulationReview.Domain.ReviewPackages;
+using BuildingRegulationReview.FireReview;
+using BuildingRegulationReview.Mcp.Json;
+
+namespace BuildingRegulationReview.Mcp.FireReview
+{
+    /// <summary>
+    /// 製作圖說 (spec 12) as JSON, built from the same objects the panel's window renders —
+    /// <see cref="DocumentationEligibility"/>, <see cref="DocumentationReport"/>,
+    /// <see cref="FireReviewDocumentResult"/> — so an agent reads what a user would see, field by
+    /// field.
+    /// </summary>
+    /// <remarks>
+    /// The wording is never written here. Every line an agent reads back comes from
+    /// <see cref="DocumentationReport"/>, which both adapters share for exactly that reason
+    /// (AGENT.md 原則 1): a second spelling of「圖例沒有印出來」 in this file would be a second answer
+    /// to the same question. What this class adds is the machine-readable part a window has no use
+    /// for — UniqueIds, millimetres, counts — so the agent can go and look at what the run left.
+    /// </remarks>
+    internal static class FireReviewDocumentJson
+    {
+        /// <summary>Whether a 圖說 may be produced, and why not when it may not (spec 12.4).</summary>
+        public static JsonObject Eligibility(DocumentationEligibility reading) => new JsonObject
+        {
+            ["canPreview"] = reading.CanPreview,
+            ["canIssue"] = reading.CanIssue,
+            ["blocked"] = reading.Blocked,
+            ["staleBlock"] = reading.StaleBlock,
+            ["reason"] = reading.Reason,
+            ["summary"] = Summary(reading.Summary)
+        };
+
+        /// <summary>The 檢討摘要 the sheet would print; null when there is no completed run to print.</summary>
+        public static JsonValue Summary(ReviewSummary summary)
+        {
+            if (summary == null) return JsonValue.Null;
+
+            return new JsonObject
+            {
+                ["text"] = summary.ToString(),
+                ["runId"] = JsonValue.Of(summary.RunId),
+                ["verdict"] = JsonValue.Of(summary.Verdict),
+                ["verdictText"] = ReviewVerdictText.Label(summary.Verdict),
+                ["counts"] = FireReviewJson.Counts(summary.Counts),
+                ["reviewedAtUtc"] = JsonValue.Of(summary.ReviewedAtUtc),
+                ["reviewedAtText"] = summary.ReviewedAtText,
+                ["ruleSetId"] = summary.RuleSetId,
+                ["ruleSetVersion"] = summary.RuleSetVersion,
+                ["isStale"] = summary.IsStale,
+                ["staleReasons"] = JsonValue.Array(summary.StaleReasons),
+                ["notes"] = JsonValue.Array(summary.Notes),
+                ["inferredComparatorCount"] = summary.InferredComparatorCount,
+                ["sections"] = new JsonArray(summary.Sections.Select(section => (JsonValue)new JsonObject
+                {
+                    ["checkType"] = section.CheckType,
+                    ["title"] = section.Title,
+                    ["heading"] = section.Heading,
+                    ["verdict"] = JsonValue.Of(section.Verdict),
+                    ["verdictText"] = ReviewVerdictText.Label(section.Verdict),
+                    ["counts"] = FireReviewJson.Counts(section.Counts),
+                    ["staleCount"] = section.StaleCount,
+                    ["rowCount"] = section.Rows.Count
+                }))
+            };
+        }
+
+        /// <summary>
+        /// The report the window shows, block by block, with each block's lines capped at
+        /// <paramref name="lineLimit"/>.
+        /// </summary>
+        /// <remarks>
+        /// 逐項結果 carries one line per thing the assembly did, so a sheet with three viewports on it
+        /// already prints more than the agent needs by default. <c>lineCount</c> and
+        /// <c>truncated</c> always tell the truth about how many there were (B-04).
+        /// </remarks>
+        public static JsonObject Report(DocumentationReport report, int lineLimit, bool includeText)
+        {
+            var sections = new JsonArray();
+            foreach (var section in report.Sections)
+            {
+                sections.Add(new JsonObject
+                {
+                    ["title"] = section.Title,
+                    ["lineCount"] = section.Lines.Count,
+                    ["truncated"] = section.Lines.Count > lineLimit,
+                    ["lines"] = JsonValue.Array(section.Lines.Take(lineLimit))
+                });
+            }
+
+            var result = new JsonObject
+            {
+                ["headline"] = report.Headline,
+                ["isBlocked"] = report.IsBlocked,
+                ["isPreview"] = report.IsPreview,
+                ["sections"] = sections
+            };
+
+            if (includeText) result["text"] = report.Text;
+            return result;
+        }
+
+        /// <summary>
+        /// What the run left in the model, for an agent that has to go and look at it: the sheet, the
+        /// legend view, the arrangement they were placed by, and whether the package's record of them
+        /// was written.
+        /// </summary>
+        public static JsonObject Produced(FireReviewDocumentResult result)
+        {
+            var sheet = result.Sheet;
+            var legend = result.LegendApplied;
+            var plan = result.SheetPlan;
+
+            return new JsonObject
+            {
+                // Saved is the package's record of its outputs, not the sheet: a preview writes
+                // neither, and a run that reached the sheet can still have nothing new to remember.
+                ["saved"] = result.Saved,
+                ["isComplete"] = result.IsComplete,
+                ["sheet"] = sheet == null ? JsonValue.Null : new JsonObject
+                {
+                    ["summary"] = sheet.Summary,
+                    ["uniqueId"] = sheet.SheetUniqueId,
+                    ["elementId"] = ReviewElementReference.ElementIdOf(sheet.SheetUniqueId),
+                    ["name"] = plan?.Sheet?.Name,
+                    ["number"] = plan?.Sheet?.Number,
+                    ["created"] = sheet.SheetCreated,
+                    ["isPreview"] = sheet.IsPreview,
+                    ["isRolledBack"] = sheet.IsRolledBack,
+                    ["isStopped"] = sheet.IsStopped,
+                    ["fatalError"] = sheet.FatalError,
+                    ["failedCount"] = sheet.FailedCount,
+                    ["problems"] = JsonValue.Array(sheet.Problems.Select(item => item.Text))
+                },
+                ["legend"] = legend == null ? JsonValue.Null : new JsonObject
+                {
+                    ["hasView"] = legend.HasView,
+                    ["viewUniqueId"] = legend.ViewUniqueId,
+                    ["viewElementId"] = ReviewElementReference.ElementIdOf(legend.ViewUniqueId),
+                    ["created"] = legend.Created,
+                    ["failure"] = legend.Failure,
+                    ["rememberedUniqueIds"] = JsonValue.Array(legend.RememberedUniqueIds)
+                },
+                ["layout"] = result.Layout == null ? JsonValue.Null : Layout(result.Layout)
+            };
+        }
+
+        /// <summary>Where each viewport went, and every issue reported against the arrangement.</summary>
+        public static JsonObject Layout(SheetLayout layout) => new JsonObject
+        {
+            ["summary"] = layout.Summary,
+            ["canBePlaced"] = layout.CanBePlaced,
+            ["hasManualPositions"] = layout.HasManualPositions,
+            ["paperWidthMm"] = layout.Template.PaperWidthMm,
+            ["paperHeightMm"] = layout.Template.PaperHeightMm,
+            ["slots"] = new JsonArray(layout.Slots.Select(slot => (JsonValue)new JsonObject
+            {
+                ["key"] = slot.Key,
+                ["label"] = slot.Label,
+                ["kind"] = JsonValue.Of(slot.Kind),
+                ["kindText"] = SheetSlotKindText.Label(slot.Kind),
+                ["placement"] = JsonValue.Of(slot.Placement),
+                ["isOptional"] = slot.IsOptional,
+                ["isBelowMinimum"] = slot.IsBelowMinimum,
+                ["leftMm"] = slot.Region.LeftMm,
+                ["bottomMm"] = slot.Region.BottomMm,
+                ["widthMm"] = slot.Region.WidthMm,
+                ["heightMm"] = slot.Region.HeightMm
+            })),
+            ["issues"] = new JsonArray(layout.Issues.Select(issue => (JsonValue)new JsonObject
+            {
+                ["kind"] = JsonValue.Of(issue.Kind),
+                ["severity"] = JsonValue.Of(issue.Severity),
+                ["isBlocking"] = issue.IsBlocking,
+                ["slotKeys"] = JsonValue.Array(issue.SlotKeys),
+                ["message"] = issue.Message,
+                ["remedy"] = issue.Remedy,
+                ["text"] = issue.Text
+            }))
+        };
+
+        /// <summary>
+        /// The 圖說 that is in the model now, as the readback found it: what the package remembers,
+        /// and what is actually there.
+        /// </summary>
+        /// <remarks>
+        /// An id the package still carries for a sheet or legend the user has since deleted is the
+        /// thing this answers that a run cannot: the run would quietly build a new one, and both
+        /// 「它記得什麼」 and 「那裡有什麼」 have to be readable for the difference to be checkable
+        /// (spec 12.4「重跑不新增重複 Sheet」).
+        /// </remarks>
+        public static JsonObject Existing(
+            ReviewPackage package,
+            ExistingSheet sheet,
+            IReadOnlyList<ExistingLegendView> legends,
+            IReadOnlyList<string> notes)
+        {
+            return new JsonObject
+            {
+                ["remembered"] = new JsonObject
+                {
+                    ["sheetUniqueId"] = package.SheetUniqueId,
+                    ["legendViewUniqueIds"] = JsonValue.Array(package.LegendViewUniqueIds),
+                    ["draftingViewUniqueId"] = package.DraftingViewUniqueId
+                },
+                ["sheet"] = sheet == null ? JsonValue.Null : new JsonObject
+                {
+                    ["uniqueId"] = sheet.UniqueId,
+                    ["elementId"] = ReviewElementReference.ElementIdOf(sheet.UniqueId),
+                    ["number"] = sheet.Number,
+                    ["name"] = sheet.Name,
+                    // 外掛建立的圖紙才會被重跑更新；沒有這個標記的圖紙一律另建一張（不改別人的圖）。
+                    ["isManaged"] = sheet.IsManaged,
+                    ["titleBlockName"] = sheet.TitleBlockName,
+                    ["titleBlockCount"] = sheet.TitleBlockCount,
+                    ["viewports"] = new JsonArray(sheet.Viewports.Select(viewport => (JsonValue)new JsonObject
+                    {
+                        ["viewUniqueId"] = viewport.ViewUniqueId,
+                        ["viewElementId"] = ReviewElementReference.ElementIdOf(viewport.ViewUniqueId),
+                        ["viewName"] = viewport.ViewName,
+                        ["isManaged"] = viewport.IsManaged,
+                        ["leftMm"] = viewport.Region.LeftMm,
+                        ["bottomMm"] = viewport.Region.BottomMm,
+                        ["widthMm"] = viewport.Region.WidthMm,
+                        ["heightMm"] = viewport.Region.HeightMm
+                    }))
+                },
+                ["legends"] = new JsonArray(legends.Select(legend => (JsonValue)new JsonObject
+                {
+                    ["uniqueId"] = legend.UniqueId,
+                    ["elementId"] = ReviewElementReference.ElementIdOf(legend.UniqueId),
+                    ["name"] = legend.Name,
+                    ["host"] = JsonValue.Of(legend.Host),
+                    ["lineCount"] = legend.Content.Lines.Count,
+                    ["swatchCount"] = legend.Content.Swatches.Count,
+                    ["otherSheetName"] = legend.OtherSheetName
+                })),
+                ["missingLegendUniqueIds"] = JsonValue.Array(package.LegendViewUniqueIds
+                    .Where(id => !legends.Any(legend => string.Equals(legend.UniqueId, id, System.StringComparison.Ordinal)))),
+                ["notes"] = JsonValue.Array(notes)
+            };
+        }
+    }
+}

@@ -33,7 +33,10 @@ namespace BuildingRegulationReview.Mcp
             "建議流程：revit_status 確認模型 → fire_review_list_packages 取得 packageId → " +
             "fire_review_scan_parameters 檢查參數 → 需要時 fire_review_set_parameters（先 dryRun）→ " +
             "fire_review_check 看前置檢查 → fire_review_run（驗證時可先 dryRun）→ " +
-            "fire_review_get_results / fire_review_describe_result 檢查結果。\n" +
+            "fire_review_get_results / fire_review_describe_result 檢查結果 → " +
+            "fire_review_document_check 看能不能製作圖說 → fire_review_document_run 產生圖說" +
+            "（dryRun 預設 true，要寫進模型必須明確傳 dryRun=false）→ " +
+            "fire_review_document_get_output 讀回圖紙與圖例。\n" +
             "Revit 有對話框開著或正在執行指令時無法回應，工具會回報「Revit 忙碌中」，請使用者處理後再試。" +
             "檢討判定（符合／未符合）由外掛的規則決定；人工覆寫不提供給 MCP。";
 

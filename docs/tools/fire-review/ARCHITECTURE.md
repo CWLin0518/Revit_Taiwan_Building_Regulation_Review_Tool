@@ -91,6 +91,7 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `FireReviewDocumentModel`、`FireReviewDocumentResult` | `src/BuildingRegulationReview/FireReview/FireReviewDocumentModel.cs` | 圖說的 use case（外掛專案，吃 `Document`、不碰 WPF）：`Read`（能不能出圖，不開交易）、`Produce`／`TryProduce`（外層 `TransactionGroup` 底下建圖例→量紙張→讀回圖紙→排版→組裝→回寫工作包，`dryRun` 整批復原）（P4-T05，§6.2.8） |
 | `DocumentationReport`、`DocumentationReportSection` | `DocumentationReport.cs` | 一次圖說製作給人看的樣子：一行標題＋六塊（模型變更／檢討摘要／圖紙排版／註記／需人工處理／逐項結果）。面板項目與 MCP 工具共用；被擋的理由優先於圖紙摘要，同一句話只出現一次但只有一個階段知道的話一定出現（P4-T05，§6.2.9） |
 | `FireReviewDocumentWindow`、`FireReviewDocumentCommand`、`ReviewPackagePicker` | `src/BuildingRegulationReview/FireReview/`、`src/BuildingRegulationReview/FireReviewDocumentCommand.cs` | 面板項目「圖說製作」：無模式視窗（掃描／預覽／產生都經一個 `ExternalEvent`）、面板進入點、三個面板項目共用的套件選擇流程（P4-T05，§6.2.9） |
+| `DocumentCheckTool`、`DocumentRunTool`、`DocumentOutputTool`、`FireReviewDocumentJson` | `src/BuildingRegulationReview/Mcp/FireReview/FireReviewMcpTools.cs`、`FireReviewDocumentJson.cs` | 圖說的三個 MCP 工具（`fire_review_document_check`／`_run`／`_get_output`）與它們的 JSON：包的是面板按下去呼叫的同一段 use case 與同一份 `DocumentationReport` 用字，只多加 UniqueId、毫米與筆數（P4-T05，§6.2.10） |
 
 檔案欄的相對路徑以 `src/BuildingRegulationReview.Application/Documentation/` 為基準；標 `Revit/` 開頭的兩個
 類別在 Revit Adapter 專案（`src/BuildingRegulationReview.Revit/Documentation/`），是這一節唯一參考 Revit API 的程式。
@@ -554,13 +555,46 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 - **欄位 UI（文字高度、圖框、圖號前綴、單線圖）還沒做**，目前一律 `DocumentationSettings.Default`；
   只有「重新排版」（`SheetLayoutMode`）有勾選框。欄位與排版預覽視窗一起做（見 §6.3）。
 
+#### 6.2.10 圖說的 MCP 工具（P4-T05）
+
+原則 1：沒有 MCP 工具的檢討工具不算完成。三個工具都在既有模組
+`src/BuildingRegulationReview/Mcp/FireReview/FireReviewMcpTools.cs` 裡（`RevitMcpHost` 已註冊該模組，
+不必改 Host），JSON 轉換在同資料夾的 `FireReviewDocumentJson.cs`。**沒有任何流程被重寫**：面板按下去
+呼叫的 `FireReviewDocumentModel.Read`／`TryProduce` 與 `DocumentationReport.Of` 就是工具呼叫的那一段。
+
+| 工具 | 包的是 | 會不會動模型 |
+| --- | --- | --- |
+| `fire_review_document_check` | `TryScan` → `FireReviewDocumentModel.Read` | 只有掃描會把「需更新」寫回套件（標 U，與 `fire_review_check` 相同），不建視圖也不建圖紙 |
+| `fire_review_document_run` | `FireReviewDocumentModel.TryProduce` | `dryRun=false` 時建立／更新圖例視圖與圖紙（標 W） |
+| `fire_review_document_get_output` | `RevitSheetWriter.Read`＋`RevitLegendWriter.Read` | 不會（標 R，不開交易、不重算） |
+
+- **`dryRun` 預設 true**（`fire_review_run`、`fire_review_set_parameters` 預設 false）。這個工具建立的
+  是圖例視圖與圖紙這類使用者會在專案瀏覽器裡看到的東西，所以要寫進模型必須明確傳 `dryRun=false`；
+  回傳一律回報 `dryRun` 的實際值。
+- **不用基底的 `WithDryRun`**。`Produce` 自己有外層 `TransactionGroup` 並由它復原（§6.2.8：圖例必須先
+  commit 才放得上圖紙，`Assemble` 又自己開一組），外面再包一層只是多一個 group。
+- **`document_run` 的 annotation 是 `Updates`（`destructiveHint: false`）而不是 `Overwrites`**，雖然
+  MCP 文件的工具表把它歸在 W。`Overwrites` 的定義是「可能蓋掉使用者自己填的東西」，而這個工具只動帶本
+  工具受管理標記的圖紙與視埠（沒有標記的圖紙一律另建一張、別人的視埠完全不動，§6.2.5），重跑也不會多做
+  一件事——正好是 `Updates` 的定義。`fire_review_run` 同樣是 W 而 `destructive: false`，慣例一致。
+- **第三個工具讀的是「現在模型裡有什麼」**，不是重跑一次。它同時回報「工作包記住哪些 UniqueId」與
+  「實際找到什麼」，`missingLegendUniqueIds` 是記住了但已被刪除的——這正是「重跑是更新同一張圖紙
+  還是另建一張」唯一可以被核對的地方（SPEC §12.4）。`RevitSheetWriter.Read` 的 `viewsBySlotKey` 傳空
+  字典：那個參數只用來判斷「哪些視埠被使用者手動移動過」，而那要有本次的排版才知道，這裡刻意不算。
+- **回傳的用字一律來自 `DocumentationReport`**（§6.2.9）。`FireReviewDocumentJson` 只負責加上視窗用不到
+  的機器可讀部分（UniqueId、ElementId、毫米、筆數）；在這一層另寫一句「圖例沒有印出來」就等於同一個
+  問題有兩個答案。每一塊的行數以 `lineLimit` 截斷（預設 20），`lineCount` 與 `truncated` 永遠說出全部
+  有幾行（B-04）。
+- **組裝有失敗項時回 `McpToolResult.Failure`**：模型可能已經留下一半的結果（use case 只在例外時整批
+  復原），不能讓代理讀成做完了。`dryRun` 不看 `IsComplete`——試跑按定義永遠不完整。
+
 ### 6.3 待定
 
 - 摘要列的理由長度上限：目前不截斷，整句 `說明` 都進 `ReviewSummaryRow.Reason`（第79條之4 外牆那幾
   句有數百字）。斷行與截斷屬版面問題，P4-T04 做完圖紙組裝仍未決定（排版只決定視埠的位置與大小，
   不決定一行字怎麼斷），移到 P4-T05 做預覽視窗時一併決定，不在這裡先挑一個數字。
-- `ReviewSummary` 還沒有圖說專屬的 MCP 工具可讓代理讀到（原則 1）。`fire_review_get_results` 的
-  每一列已補 `comparator`，但整份摘要（含註記、總狀態）要等 P4-T05 的 `fire_review_document_*`。
+- ~~`ReviewSummary` 還沒有圖說專屬的 MCP 工具可讓代理讀到~~ **已做**（2026-11-01，見 §6.2.10）：
+  `fire_review_document_check` 回傳整份摘要（總狀態、各檢討項目統計、規則版本、註記、需更新的理由）。
 - Revit 端的圖紙組裝（`RevitSheetWriter`、`RevitTitleBlockCatalog`）**已實作**（2026-10-31，見
   §6.2.5）：建立／更新圖紙與視埠、量紙張尺寸後經 `SheetLayoutTemplate.WithMeasuredPaper` 一次帶上
   保留區、讀回既有視埠餵給 `SheetLayout.Arrange` 的 `manualRegions`、把受管理標記寫上圖紙與視埠。
@@ -570,18 +604,18 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 - Revit 端的圖例視圖（`RevitLegendWriter`）**已實作**（2026-10-31，見 §6.2.7），
   **圖說 use case（`FireReviewDocumentModel`）已接上**（2026-11-01，見 §6.2.8），三個 Adapter
   （`RevitSheetWriter`、`RevitTitleBlockCatalog`、`RevitLegendWriter`）因此改為 `public`。
-  **仍沒有使用者入口**：面板項目與 `fire_review_document_*` MCP 工具（原則 1）還沒做，
-  所以這 1650 行加上 use case 本身在實機上一行都還沒被執行過（Core 測試驗不到，需要 `Document`；
-  驗證清單 V-38、V-39）。
+  **入口已全部接上**：面板項目「圖說製作」（2026-11-01，§6.2.9）與 `fire_review_document_*` MCP 工具
+  （2026-11-01，§6.2.10）都呼叫同一段 use case。
   排版預覽視窗要把 `Article164LayoutPreviewWindow` 抽成共用（DESIGN §4.1），並在那時決定摘要列理由的
   截斷規則（本節第一項）。
-  **仍待實機驗證**：這段程式目前沒有任何呼叫端（面板項目與 use case 屬 P4-T05），
-  `RevitSheetWriter`／`RevitTitleBlockCatalog` 是 `internal` 且無人使用，等於一行都還沒被執行過；
-  驗證項已登記 V-38（[checklist](../../verification/checklist.md) §3.1）。
+  **仍待實機驗證**：這 1650 行加上 use case、面板視窗與三個 MCP 工具在實機上一行都還沒被執行過
+  （Core 測試驗不到，需要 `Document`）；驗證項已登記 V-38～V-42
+  （[checklist](../../verification/checklist.md) §3.1）。
 - 圖例的既有內容要由 Adapter 怎麼讀回來（`LegendContent.Of` 的那幾行字與色塊從哪些 Revit 元素來）
   屬 Revit 端，P4-T04 未做（這一輪只做圖紙與視埠，圖例視圖本身的建立與讀回留到 P4-T05）。
   兩邊對不起來的後果只是每次重跑都改寫一次（冪等，不會壞圖），
   但那也等於 Unchanged 永遠不出現，屆時要實測確認。
-- 圖說的 MCP 工具（原則 1）在 P4-T05 一併設計：`fire_review_document_*`。
+- ~~圖說的 MCP 工具（原則 1）在 P4-T05 一併設計~~ **已做**（2026-11-01，見 §6.2.10）：
+  `fire_review_document_check`、`_document_run`、`_document_get_output`。
 - 排版預覽視窗要把 `Article164LayoutPreviewWindow` 抽成共用（DESIGN.md §4.1 已標註），P4-T04 未做，移到 P4-T05。
 

@@ -17,6 +17,7 @@
 **V-39（圖例視圖的建立與重跑更新，P4-T05）是同一個情況**：`RevitLegendWriter` 已經寫出來，但 `Apply` 還沒有呼叫端；圖例的文字與色塊真的畫在哪、複製來的圖例清不清得乾淨、比例有沒有被樣板鎖住，都只有實機驗得出來（§3.1）。
 **2026-11-01 補**：圖說的 use case（`FireReviewDocumentModel`）已經接上，V-38／V-39 的程式從此有了呼叫端，但**使用者入口（面板項目與 `fire_review_document_*` MCP 工具）仍未做**，所以 V-38、V-39 還是驗不到；use case 自己的過期防護與交易結構另立 **V-40**。
 **2026-11-01 再補：面板項目「圖說製作」已經做好，V-38、V-39、V-40 從此全部驗得到了**——部署後開檢討面板 ›「建築防火檢討」›「圖說製作」就會跑到這三項涵蓋的全部程式。面板項目本身的行為另立 **V-41**。這三項加 V-41 是下次開 Revit 最該先驗的一批（和 V-36⑤、V-37 一起）。
+**2026-11-01 三補：圖說的 MCP 工具（`fire_review_document_check`／`_run`／`_get_output`）也做好了**，所以 V-36 第①～④項不再卡在「沒有 MCP 入口」——代理可以直接跑 `fire_review_document_run dryRun=false` 再用 `fire_review_document_get_output` 核對圖紙，不必靠人按面板。MCP 工具本身的行為另立 **V-42**，與 V-38～V-41 同一批驗（原則 5 的 MCP 驗證也用這一組工具）。
 **唯一的例外是 V-36 第⑤項（未符合紅色改讀 `ReviewMarkupColors.Fail`），下次開 Revit 跑一次 `fire_review_run` 就驗得到，和 V-37 一起驗。**
 **V-37（持久化 1.1 → 1.2 遷移）是下次開 Revit 最該先驗的一項**：P4-T02 動到了 Revit Extensible Storage 的 schema，舊模型裡已經存著的檢討結果能不能讀出來，只有實機驗得出來。
 2026-10-28 把第一類「要特別準備」的項目在副本上做完（第 17 輪），途中找到並修好 C-22、C-23、C-24。
@@ -25,13 +26,13 @@
 | --- | --- | --- |
 | ✅ 已驗 | 33 | V-01～V-14、V-16～V-34（V-08、V-19、V-26、V-27 第 1、2 項、V-29 第 10～12 項於 10-28 補齊；V-29 第 13、14 項於 10-30 在空白專案補齊；V-16 於 10-30 用內建嵌板族補齊；V-34 用途類組逐區劃於 10-30 部署並實測） |
 | ➖ 不需驗證 | 1 | V-15；另有 9 個小項，見第 3.2 節 |
-| ⛔ 驗不到 | 6 | V-36（第①～④項待 MCP 工具接上）、V-37（待下次開 Revit）、V-38（圖紙組裝）、V-39（圖例視圖）、V-40（圖說 use case）、V-41（面板項目「圖說製作」）——後四項自 11-01 面板項目完成後**入口已通，待下次開 Revit 實驗** |
+| ⛔ 驗不到 | 7 | V-36（第①～④項）、V-37（待下次開 Revit）、V-38（圖紙組裝）、V-39（圖例視圖）、V-40（圖說 use case）、V-41（面板項目「圖說製作」）、V-42（圖說的 MCP 工具）——後五項自 11-01 面板項目與 MCP 工具完成後**入口已通，待下次開 Revit 實驗** |
 
 > 「✅」不代表每個小項都跑過：有些小項本模型缺條件或本設計下不可能出現，逐項寫在下面總表的「沒驗到的部分」欄，彙整在第 3 節。
 
 ---
 
-## 1. 驗證項目總表（V-01～V-41）
+## 1. 驗證項目總表（V-01～V-42）
 
 圖示：✅ 已驗｜🟡 部分已驗｜📝 已驗但缺逐字基線｜⛔ 驗不到｜➖ 不需驗證（理由見第 3.2 節）｜⚠️ 會改模型（先另存備份）
 
@@ -89,6 +90,7 @@
 | **V-39** | 圖例視圖的建立與重跑更新（SPEC §12.2；P4-T05） | ⛔ 11-01 仍未驗，但**入口已通**（同 V-38） | 全部：文字與色塊真的畫在哪（`TextNote` 的原點／對齊、色塊與文字齊不齊平）、複製來的圖例視圖清不清得乾淨、視圖比例有沒有被樣板鎖住、色塊顏色讀不讀得回來、重跑是不是「不變」（詳第 3.1 節） | 下次開 Revit |
 | **V-40** | 圖說 use case 的過期防護與交易結構（SPEC §12.4、§13.2；P4-T05） | ⛔ 11-01 仍未驗，但**入口已通**（同 V-38） | 全部七項：過期時出圖被擋／預覽仍可跑、`dryRun` 圖例與圖紙都不留、非 `dryRun` 是**一個** Undo 步驟、工作包記住的圖例 id 與圖紙 id 回寫正確、沒有任何視圖時不建立空圖紙、單線圖不存在時只放平面與圖例、第二個樓層的圖號不撞號（詳第 3.1 節） | 下次開 Revit |
 | **V-41** | 面板項目「圖說製作」（SPEC §12.3、原則 2；P4-T05） | ⛔ 11-01 未驗（Revit 未開） | 全部七項：按鈕出現在面板第六位且 Ribbon 沒有多出按鈕、套件選擇的用字、開窗即掃描並顯示三態、過期時「產生圖說」真的按不動而「預覽」可按、六塊結果都印得出來（量紙張的註記不會消失）、**連按兩次「產生圖說」只更新同一張圖紙不新增**、「重新排版」勾選後拖動過的視埠被拉回自動位置（詳第 3.1 節） | 下次開 Revit |
+| **V-42** | 圖說的 MCP 工具 `fire_review_document_*`（AGENT.md 原則 1、5；P4-T05） | ⛔ 11-01 未驗（Revit 未開、MCP 未啟動） | 全部六項：三個工具都列在 `tools/list` 且 `dryRun` 預設真的是 true、`document_check` 的 `eligibility` 與面板三態一致、`document_run` 的 `report` 與面板的「複製結果」逐字相同、`dryRun` 前後 `get_output` 完全一樣、`dryRun=false` 後 `get_output` 讀得到圖號與視埠、再跑一次 `sheet.uniqueId` 不變（詳第 3.1 節） | 下次開 Revit |
 
 ---
 
@@ -344,6 +346,36 @@ fallback 的每一種警告、以及執行後工作包要記住哪些 id（`Lege
    的自動位置。
 7. **複製結果**：按「複製結果」後貼到記事本，內容與畫面上讀到的一致（標題在最前、每塊有標題、每行
    以「・」開頭）。
+
+**V-42 圖說的 MCP 工具 `fire_review_document_*`**（2026-11-01 登記，P4-T05）。原則 1 要求每個檢討工具
+都開放給代理，原則 5 又要求 reviewer 用這組工具實機驗一次受影響的工具——所以這一項同時是「工具本身
+對不對」和「之後的 code review 有沒有東西可用」。設計決定見
+[fire-review/ARCHITECTURE.md](../tools/fire-review/ARCHITECTURE.md) §6.2.10。
+
+**為什麼還沒驗**：Revit 未開、MCP 服務未啟動。三個工具都在外掛專案（吃 `Document`），Core 測試只驗得到
+MCP 協定層與 `DocumentationReport` 的用字，驗不到工具本身。部署並開啟 MCP 服務後依序驗
+（**先備份模型**，第 3～6 項會寫進模型）：
+
+1. **工具有被列出來、預設值對**：`tools/list` 裡看得到 `fire_review_document_check`、
+   `fire_review_document_run`、`fire_review_document_get_output`；`document_run` 的 `inputSchema` 裡
+   **`dryRun` 的 `default` 是 `true`**，`document_get_output` 標 `readOnlyHint`。
+2. **`document_check` 與面板三態一致**：同一個套件，面板那行是綠／橘／紅時，`eligibility` 的
+   `canIssue`／`canPreview`／`reason` 要說同一件事（過期時 `canPreview=true`、`canIssue=false`，
+   `staleBlock` 的字與面板那行**逐字相同**）；`summary.counts` 與 `fire_review_get_results` 的統計相同。
+3. **`document_run` 的報告與面板逐字相同**：先在面板按「預覽」並「複製結果」，再呼叫
+   `fire_review_document_run`（預設 `dryRun=true`）並把 `lineLimit` 開大（例如 500），兩邊的
+   `headline` 與六塊的每一行逐字比對。**不相同就是原則 1 被破壞了**（兩個適配器各寫了一套用字）。
+4. **`dryRun` 真的什麼都不留**：`dryRun=true` 跑完後，`fire_review_document_get_output` 的回傳與跑之前
+   **完全一樣**（`remembered`、`sheet`、`legends` 三段都沒變），專案瀏覽器也沒有多出圖例視圖或圖紙，
+   Revit 的復原清單沒有多一步。
+5. **`dryRun=false` 後讀得回來**：`document_run dryRun=false` → `document_get_output` 的
+   `sheet.number`／`sheet.name`／`sheet.titleBlockName`／`viewports[]` 與第 3 步報告裡的
+   `produced.sheet` 對得上，`sheet.isManaged` 為 true，`legends[]` 有一筆且 `missingLegendUniqueIds`
+   是空的。
+6. **重跑不新增**：再呼叫一次 `document_run dryRun=false`，然後 `document_get_output`：
+   **`sheet.uniqueId` 與上一次相同**，圖紙與圖例各只有一份（SPEC §12.4；這一項與 V-41 第 5 項是同一個
+   要求的兩個入口，兩邊都要驗——面板是靠 `_scan.Package` 寫回，MCP 是每次重新掃描，兩條路不一樣）。
+   順手確認：手動刪掉圖例視圖後再讀一次，`missingLegendUniqueIds` 要列出那個 id。
 
 V-34 於 10-30 在原始檔驗完（log 第 20 輪），第 6～8 項不需驗證（第 3.2 節）。以下保留當時的驗證步驟備查。
 
