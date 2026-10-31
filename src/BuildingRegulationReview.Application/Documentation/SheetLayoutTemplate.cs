@@ -179,6 +179,64 @@ public sealed class SheetLayoutTemplate
     public SheetLayoutTemplate WithReserved(IEnumerable<SheetRegion>? reservedRegions) => new SheetLayoutTemplate(
         PaperWidthMm, PaperHeightMm, MarginMm, GapMm, PlanWidthFraction, reservedRegions, MinSlotWidthMm, MinSlotHeightMm);
 
+    /// <summary>
+    /// The same settings on the paper the adapter measured off the project's own title block, with
+    /// the reserved regions brought along re-anchored to the edges they were on. This is
+    /// <see cref="WithPaper"/> and <see cref="WithReserved"/> done as one step, which is how they
+    /// have to be done: <see cref="WithPaper"/> alone drops the reserved regions and lays the
+    /// content over the title block.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Where the title block keeps paper for itself is not something the API can measure — a title
+    /// block family is lines and labels, with nothing saying「this strip is the text block」— so the
+    /// strip stays what the settings say it is (<see cref="DefaultTitleBlockStripMm"/> by default)
+    /// and only its position follows the paper. A strip is a physical width on the page: the text in
+    /// a title block is the same size on A1 and on A0, so keeping its millimetres and re-hugging the
+    /// edge it was on is nearer the truth than scaling it with the sheet.
+    /// </para>
+    /// <para>
+    /// The rule, per axis: a region that spanned the paper still spans it, one that touched the far
+    /// edge still touches it, and anything else stays where it was. So the default right-hand strip
+    /// stays a 170 mm strip down the right-hand edge of whatever paper was measured, while a region
+    /// somebody placed in the middle of an A1 sheet is not moved to somewhere nobody chose.
+    /// </para>
+    /// </remarks>
+    public SheetLayoutTemplate WithMeasuredPaper(double paperWidthMm, double paperHeightMm)
+    {
+        if (ReservedRegions.Count == 0) return WithPaper(paperWidthMm, paperHeightMm);
+
+        var moved = ReservedRegions.Select(region => Reanchor(region, paperWidthMm, paperHeightMm)).ToList();
+        return new SheetLayoutTemplate(
+            paperWidthMm, paperHeightMm, MarginMm, GapMm, PlanWidthFraction, moved, MinSlotWidthMm, MinSlotHeightMm);
+    }
+
+    private SheetRegion Reanchor(SheetRegion region, double paperWidthMm, double paperHeightMm)
+    {
+        var (left, width) = ReanchorAxis(region.LeftMm, region.WidthMm, PaperWidthMm, paperWidthMm);
+        var (bottom, height) = ReanchorAxis(region.BottomMm, region.HeightMm, PaperHeightMm, paperHeightMm);
+        return new SheetRegion(left, bottom, width, height);
+    }
+
+    private static (double Start, double Length) ReanchorAxis(
+        double start,
+        double length,
+        double oldPaperMm,
+        double newPaperMm)
+    {
+        var touchesStart = start <= SheetRegion.TouchToleranceMm;
+        var touchesEnd = start + length >= oldPaperMm - SheetRegion.TouchToleranceMm;
+
+        if (touchesStart && touchesEnd) return (0, Math.Max(0, newPaperMm));
+        if (touchesEnd)
+        {
+            var kept = Math.Min(length, Math.Max(0, newPaperMm));
+            return (Math.Max(0, newPaperMm - kept), kept);
+        }
+
+        return (start, length);
+    }
+
     public override string ToString() => string.Format(
         CultureInfo.InvariantCulture,
         "圖紙 {0:0.#} × {1:0.#} mm，留白 {2:0.#} mm，保留區 {3} 處",

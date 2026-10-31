@@ -1,0 +1,323 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Linq;
+using BuildingRegulationReview.Application.WriteBack;
+using BuildingRegulationReview.Domain.ReviewPackages;
+
+namespace BuildingRegulationReview.Application.Documentation;
+
+/// <summary>One step of the sheet assembly as it actually went.</summary>
+/// <remarks>
+/// It speaks <see cref="SheetChange"/>, the same four words <see cref="SheetAssemblyPlan"/> planned
+/// in, so a result line can be read against the plan line it came from without translating. What it
+/// adds is whether it happened: Revit refuses placements the plan could not know about — a view it
+/// will not put on a sheet, a sheet number taken since the plan was built — and a run that reports
+/// those as done would be the one thing worse than failing.
+/// </remarks>
+public sealed class SheetAssemblyResultItem
+{
+    public SheetAssemblyResultItem(SheetChange change, string description, string? problem = null)
+    {
+        if (!Enum.IsDefined(typeof(SheetChange), change)) throw new ArgumentOutOfRangeException(nameof(change));
+        if (string.IsNullOrWhiteSpace(description)) throw new ArgumentException("A result line says what it is about.", nameof(description));
+
+        Change = change;
+        Description = description.Trim();
+        Problem = string.IsNullOrWhiteSpace(problem) ? null : problem!.Trim();
+    }
+
+    public SheetChange Change { get; }
+
+    /// <summary>What it was about: the sheet, or one viewport.</summary>
+    public string Description { get; }
+
+    /// <summary>Why it did not happen; null when it did.</summary>
+    public string? Problem { get; }
+
+    public bool Succeeded => Problem is null;
+
+    public string Text => Succeeded
+        ? "已" + SheetChangeText.Describe(Change) + Description
+        : "無法" + SheetChangeText.Describe(Change) + Description + "：" + Problem;
+
+    public override string ToString() => Text;
+}
+
+/// <summary>
+/// What assembling the 圖說 sheet did to the model (spec 12.3, spec 12.4). The counterpart of
+/// <see cref="ApplyResult"/> for the documentation phase, and deliberately its own type: the counts
+/// that matter here are sheets and viewports, not 區劃 elements, and
+/// <see cref="ApplyResult.Builder"/> is built from an <see cref="ApplyPlan"/> this phase never has.
+/// </summary>
+/// <remarks>
+/// Nothing here touches a document, so the counting, the log and the rule that a preview reports no
+/// changes are testable with no Revit open — which is the only coverage the adapter's own code can
+/// get (the Revit side is verified on a real model, 驗證清單 V-37).
+/// </remarks>
+public sealed class SheetAssemblyResult
+{
+    private SheetAssemblyResult(
+        Guid packageId,
+        string? sheetUniqueId,
+        bool sheetCreated,
+        bool requiresPackageUpdate,
+        IEnumerable<SheetAssemblyResultItem> items,
+        IEnumerable<string> notes,
+        IEnumerable<ManualAction> manualActions,
+        string? fatalError,
+        bool isRolledBack,
+        bool isPreview)
+    {
+        PackageId = packageId;
+        SheetUniqueId = string.IsNullOrWhiteSpace(sheetUniqueId) ? null : sheetUniqueId!.Trim();
+        SheetCreated = sheetCreated;
+        RequiresPackageUpdate = requiresPackageUpdate;
+        Items = new ReadOnlyCollection<SheetAssemblyResultItem>(items.ToList());
+        Notes = new ReadOnlyCollection<string>(notes.ToList());
+        ManualActions = new ReadOnlyCollection<ManualAction>(manualActions.ToList());
+        FatalError = string.IsNullOrWhiteSpace(fatalError) ? null : fatalError!.Trim();
+        IsRolledBack = isRolledBack;
+        IsPreview = isPreview;
+    }
+
+    public Guid PackageId { get; }
+
+    /// <summary>
+    /// The sheet the run ended up on, for the package to remember (<see cref="Remember"/>). Null
+    /// when nothing was assembled, and on a preview — a sheet rolled back has no id that will still
+    /// resolve.
+    /// </summary>
+    public string? SheetUniqueId { get; }
+
+    /// <summary>True when this run made the sheet rather than updating one that was there.</summary>
+    public bool SheetCreated { get; }
+
+    /// <summary>
+    /// <see cref="SheetAssemblyPlan.RequiresPackageUpdate"/>, carried through so the caller does not
+    /// have to keep the plan beside the result to know whether to save the package.
+    /// </summary>
+    public bool RequiresPackageUpdate { get; }
+
+    public IReadOnlyList<SheetAssemblyResultItem> Items { get; }
+
+    /// <summary>
+    /// What the run has to say beside the steps: the plan's summary, the layout's own warnings, and
+    /// what the adapter had to decide for itself (which title block it picked, what it could not
+    /// measure).
+    /// </summary>
+    public IReadOnlyList<string> Notes { get; }
+
+    public IReadOnlyList<ManualAction> ManualActions { get; }
+
+    /// <summary>
+    /// Why the run did not deliver the sheet; null when it did. Two different things end up here,
+    /// and <see cref="IsRolledBack"/> is what tells them apart: a run that got part way and was
+    /// undone, and a run that never started because the layout had to be dealt with first.
+    /// </summary>
+    public string? FatalError { get; }
+
+    /// <summary>
+    /// True when work was undone. False for a run that never touched the model — that one needs no
+    /// undoing, and saying「已全部復原」about it would have the user looking for changes that were
+    /// never made.
+    /// </summary>
+    public bool IsRolledBack { get; }
+
+    /// <summary>True when there is no sheet to show for this run, whatever the reason.</summary>
+    public bool IsStopped => FatalError is not null;
+
+    /// <summary>
+    /// True when the model was deliberately left untouched — a <c>dryRun</c>. The steps below are
+    /// what would have happened; nothing in the project changed (MCP 原則: dryRun 不得留痕跡).
+    /// </summary>
+    public bool IsPreview { get; }
+
+    public int CountOf(SheetChange change) => Items.Count(item => item.Change == change && item.Succeeded);
+
+    public int FailedCount => Items.Count(item => !item.Succeeded);
+
+    /// <summary>The lines the user has to act on.</summary>
+    public IReadOnlyList<SheetAssemblyResultItem> Problems =>
+        new ReadOnlyCollection<SheetAssemblyResultItem>(Items.Where(item => !item.Succeeded).ToList());
+
+    /// <summary>True when the sheet is now what the plan asked for.</summary>
+    public bool IsComplete => !IsStopped && !IsPreview && FailedCount == 0;
+
+    /// <summary>
+    /// The package remembering the sheet this run assembled (spec 12.4「重跑不新增重複 Sheet」). The
+    /// same package back when there is nothing to remember: a preview, a rolled-back run, or a run
+    /// that never got as far as a sheet. The caller saves the result; this class does not know about
+    /// a repository.
+    /// </summary>
+    public ReviewPackage Remember(ReviewPackage package)
+    {
+        if (package is null) throw new ArgumentNullException(nameof(package));
+
+        return SheetUniqueId is null || IsStopped || IsPreview
+            ? package
+            : package.WithSheet(SheetUniqueId);
+    }
+
+    public string Summary
+    {
+        get
+        {
+            if (IsRolledBack) return "圖說圖紙組裝失敗，已全部復原，模型沒有任何變更：" + FatalError;
+            if (IsStopped) return "沒有建立也沒有更新圖說圖紙：" + FatalError;
+
+            var parts = new List<string>();
+            if (Items.Count == 0) parts.Add("沒有對圖紙做任何變更");
+            else
+            {
+                Append(parts, "建立圖紙與視埠 {0} 項", CountOf(SheetChange.Create));
+                Append(parts, "更新 {0} 項", CountOf(SheetChange.Update));
+                Append(parts, "刪除多餘的視埠 {0} 項", CountOf(SheetChange.Remove));
+                Append(parts, "未變更 {0} 項", CountOf(SheetChange.Unchanged));
+                Append(parts, "失敗 {0} 項", FailedCount);
+                if (parts.Count == 0) parts.Add("沒有對圖紙做任何變更");
+            }
+
+            Append(parts, "需人工處理 {0} 項", ManualActions.Count);
+
+            var head = IsPreview ? "試算結果（模型未變更）：" : string.Empty;
+            return head + string.Join("、", parts) + "。";
+        }
+    }
+
+    /// <summary>The whole log as text, ready to be shown or written to a file.</summary>
+    public IReadOnlyList<string> Log
+    {
+        get
+        {
+            var lines = new List<string> { Summary };
+            lines.AddRange(Notes);
+            lines.AddRange(ManualActions.Select(action => action.Text));
+            lines.AddRange(Items.Select(item => item.Text));
+            return new ReadOnlyCollection<string>(lines);
+        }
+    }
+
+    public override string ToString() => Summary;
+
+    private static void Append(List<string> parts, string format, int count)
+    {
+        if (count > 0) parts.Add(string.Format(CultureInfo.InvariantCulture, format, count));
+    }
+
+    /// <summary>The run that never started, because there was nothing to assemble.</summary>
+    public static SheetAssemblyResult Nothing(Guid packageId) => new SheetAssemblyResult(
+        packageId,
+        null,
+        false,
+        false,
+        Array.Empty<SheetAssemblyResultItem>(),
+        Array.Empty<string>(),
+        Array.Empty<ManualAction>(),
+        null,
+        false,
+        false);
+
+    /// <summary>
+    /// Collects what a run does. The adapter owns one of these and hands back <see cref="Complete"/>,
+    /// <see cref="Preview"/> or <see cref="RolledBack"/>.
+    /// </summary>
+    /// <remarks>
+    /// It is seeded from the plan, so the plan's own 需人工處理 items and the layout's warnings are in
+    /// the result whether or not the adapter hit anything else — ARCHITECTURE §6.2.4 requires the
+    /// plan's <see cref="SheetAssemblyPlan.ManualActions"/> and the layout's issues to be shown
+    /// together, and seeding them here is what stops a caller showing one list and not the other.
+    /// The title block's own warnings are not seeded: they belong to
+    /// <see cref="SheetTitleBlockChoice"/>, which the adapter passes in separately, and the adapter
+    /// is what knows whether a title block was involved at all.
+    /// </remarks>
+    public sealed class Builder
+    {
+        private readonly List<SheetAssemblyResultItem> _items = new List<SheetAssemblyResultItem>();
+        private readonly List<string> _notes = new List<string>();
+        private readonly List<ManualAction> _manual = new List<ManualAction>();
+        private readonly Guid _packageId;
+        private readonly bool _requiresPackageUpdate;
+
+        private string? _sheetUniqueId;
+        private bool _sheetCreated;
+
+        public Builder(Guid packageId, SheetAssemblyPlan plan)
+        {
+            if (packageId == Guid.Empty) throw new ArgumentException("Package ID cannot be empty.", nameof(packageId));
+            if (plan is null) throw new ArgumentNullException(nameof(plan));
+
+            _packageId = packageId;
+            _requiresPackageUpdate = plan.RequiresPackageUpdate;
+            _notes.Add(plan.Summary);
+            _notes.AddRange(plan.Layout.Issues.Select(issue => issue.Text));
+            _manual.AddRange(plan.ManualActions);
+        }
+
+        public int FailureCount => _items.Count(item => !item.Succeeded);
+
+        public void Note(string? line)
+        {
+            if (!string.IsNullOrWhiteSpace(line)) _notes.Add(line!.Trim());
+        }
+
+        public void Manual(ManualAction? action)
+        {
+            if (action is not null) _manual.Add(action);
+        }
+
+        public void Manual(string subject, string reason, string suggestion) =>
+            Manual(new ManualAction(subject, reason, suggestion));
+
+        /// <summary>Records a step that happened.</summary>
+        public void Did(SheetChange change, string description) =>
+            _items.Add(new SheetAssemblyResultItem(change, description));
+
+        /// <summary>Records a step Revit refused, with what it said.</summary>
+        public void Failed(SheetChange change, string description, string problem) =>
+            _items.Add(new SheetAssemblyResultItem(change, description, problem));
+
+        /// <summary>
+        /// Records which sheet the run is on. Called as soon as the sheet is in hand, created or
+        /// found, because every viewport step after it is about that sheet.
+        /// </summary>
+        public void Sheet(string uniqueId, bool created)
+        {
+            if (string.IsNullOrWhiteSpace(uniqueId)) throw new ArgumentException("A sheet is identified by its UniqueId.", nameof(uniqueId));
+
+            _sheetUniqueId = uniqueId.Trim();
+            _sheetCreated = created;
+        }
+
+        public SheetAssemblyResult Complete() => new SheetAssemblyResult(
+            _packageId, _sheetUniqueId, _sheetCreated, _requiresPackageUpdate,
+            _items, _notes, _manual, null, false, false);
+
+        /// <summary>
+        /// A <c>dryRun</c>: the steps are what would have happened and the model was left as it was.
+        /// No sheet id travels out of a preview — the sheet it would name was rolled back.
+        /// </summary>
+        public SheetAssemblyResult Preview() => new SheetAssemblyResult(
+            _packageId, null, _sheetCreated, _requiresPackageUpdate,
+            _items, _notes, _manual, null, false, true);
+
+        /// <summary>What was done has been undone, so the model holds nothing of this run.</summary>
+        public SheetAssemblyResult RolledBack(string reason) => new SheetAssemblyResult(
+            _packageId, null, false, false,
+            _items, _notes, _manual, Reason(reason), true, false);
+
+        /// <summary>
+        /// The run never started — the layout has something that must be dealt with first
+        /// (<see cref="SheetAssemblyPlan.BlockedByLayout"/>), or the sheet the package points at has
+        /// gone. Nothing was touched, so nothing was undone; the reasons are already in
+        /// <see cref="Notes"/>, where each carries its 處理建議.
+        /// </summary>
+        public SheetAssemblyResult Stopped(string reason) => new SheetAssemblyResult(
+            _packageId, null, false, false,
+            _items, _notes, _manual, Reason(reason), false, false);
+
+        private static string Reason(string reason) =>
+            string.IsNullOrWhiteSpace(reason) ? "原因不明" : reason.Trim();
+    }
+}

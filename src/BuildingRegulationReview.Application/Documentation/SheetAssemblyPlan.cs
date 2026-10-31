@@ -278,7 +278,13 @@ public sealed class ViewportStep
     public double CenterXMm => Region.CenterXMm;
     public double CenterYMm => Region.CenterYMm;
 
-    public string Text => SheetChangeText.Describe(Change) + " 視埠「" + Label + "」";
+    /// <summary>
+    /// What this step is about, without saying what happens to it — the half a result line needs,
+    /// which says what happened in its own words (<see cref="SheetAssemblyResultItem"/>).
+    /// </summary>
+    public string Description => "視埠「" + Label + "」";
+
+    public string Text => SheetChangeText.Describe(Change) + " " + Description;
 
     public override string ToString() => Text;
 }
