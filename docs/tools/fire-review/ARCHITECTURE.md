@@ -717,6 +717,28 @@ SPEC §12.3「建立前顯示視埠位置預覽與碰撞檢查」。視窗是共
   （原則 1）。`settings.legendWidthLimitMm` 同理：沒傳寬度時，那是圖例實際被排到多寬的唯一答案。
 - **`Expander` 預設收合**。八個欄位攤開會把判定行與報告擠出視窗；預設值對多數圖紙就是答案。
 
+#### 6.2.14 Code review 後的修正（P4-T05，2026-11-01）
+
+§6.2.8～§6.2.13 六段一起做了 subagent code review（AGENT.md 原則 5）。下面只記**改變了行為或決定**的項目；
+純文件與命名的修正不在此列。MCP 實機驗證在這一輪**未執行**（Revit 未開啟），仍掛在 V-38～V-45。
+
+| 嚴重度 | 問題 | 修正 |
+| --- | --- | --- |
+| Major | `ReviewLegendModel.Draw` 的 `maxEms` 沒夾下限，算出 ≤ 0 時被 `LegendTextMetrics.Limit` 解釋成「不限寬」，**斷行整個失效**，圖例又變回一句理由決定整張紙的寬度（實測寬 6,863 mm）。觸發條件在允許範圍內：`legendMaxWidthMm ≦ 2.4×textHeight + 色塊欄`，有色塊時色塊欄＝`3.4×textHeight`，所以 40 mm 搭配 ≥ 6.9 mm 的文字高度一律踩到 | `maxEms` 夾 `LegendTextMetrics.MinLineEms`（null 仍是 0＝不限）。**下限必須夾在這裡**，因為 `Limit` 把「一點都不剩」讀成「沒有上限」，剛好與寬度上限的目的相反。守門測試 `AWidthLimitTooNarrowToLeaveAnyRoomStillWrapsRatherThanGivingUpOnTheLimit`（3 例，已驗證未修正時會失敗） |
+| Major | `FireReviewDocumentWindow` 三條 `Post` lambda 都是「`SetBusy(true)` → 做事 → `SetBusy(false)`」，中間沒有 `try/finally`。lambda 丟例外會被 `FireReviewDocumentCommand` 的 catch 吃掉（只跳一個 TaskDialog），`_busy` 永遠留 true，四個按鈕與八個欄位全部灰掉，只能關掉視窗重開。風險集中在沒有 Try 包裝的 `ReadChoices` 與 `preview.ShowDialog()` | 三條 lambda 包 `try/finally`，`finally` 呼叫新增的 `ReleaseBusy()`：只在還是忙碌時解除，狀態列寫「這次的操作沒有完成。」，理由留給命令自己的對話框說（不猜、不與它矛盾） |
+| Minor | 排版預覽的 modal `ShowDialog` 設 `Owner = this`（工具視窗），**Revit 主視窗沒有被 modal 停用**；§6.2.11 說的「沒有『確認的是舊模型、做出來的是新模型』這個空窗」因此靠「external event 期間 Revit 不收輸入」這個假設，而不是程式擋住 | 改成 `new WindowInteropHelper(preview).Owner = application.MainWindowHandle`，與 `ReviewPackagePicker`、各命令一致。**V-43 要實機確認**對話框期間 Revit 主視窗真的不能點 |
+| Minor | `fire_review_document_run` 在 `dryRun` 時照樣回傳 `produced.legend.viewUniqueId`／`viewElementId`／`rememberedUniqueIds`，但圖例是先 commit、最後才由外層 group 整批復原的，那些 id 指向已不存在的元素（圖紙那邊因為 `SheetAssemblyResult.SheetUniqueId` 在 preview 本來就是 null 而沒這問題） | `FireReviewDocumentJson.Produced` 在 `IsPreview` 時三個欄位分別回 null／null／空陣列（`hasView`、`created`、`failure` 保留）。規則記在 JSON 這一層，因為圖例的 writer 不知道自己在不在試跑裡 |
+| Minor | `placements` 的 `centerXMm`／`centerYMm` 在 required 裡卻用 `JsonSchema.NullableNumber`（schema 說可以傳 null，實際傳 null 會被擋）；而且只給下限，傳負值時使用者看到的訊息是「必須介於 0 與 1.79769313486232E+308 之間」 | 改用 `JsonSchema.Number`；範圍上限用**那張紙本身**的寬／高（`layout.Template.PaperWidthMm`／`PaperHeightMm`），所以訊息講得出具體數字。紙張尺寸由圖框樣板決定、只有算過才知道，因此不寫進 schema 而寫在說明裡 |
+| Minor | `DocumentationSettingsEditor` 建構式呼叫 `ShowChoices(DocumentationChoices.Empty)`，於是第一次掃描完成前提示列就寫「這個專案沒有可用的圖例視圖或繪圖視圖類型」——對專案的不實陳述 | 新增私有 `FillChoices`（只填下拉、不寫提示），建構式改用它。`Empty` 的意思是「還沒讀過這個專案」，不是「這個專案什麼都沒有」 |
+| Minor | `DocumentationSettingsEditor.TryBuild` 固定 `layout: null`，任何呼叫端 `Show` 了非 A1 紙張的設定，按一次按鈕就被默默換回 `SheetLayoutTemplate.Default`；圖例寬度上限的預設又是從 `Layout.SideColumnWidthMm` 推出來的 | 新增 `_layout` 記住 `Show` 進來的紙張並由 `TryBuild` 帶回去。紙張仍然沒有欄位可改（§6.3） |
+| Minor | `FireReviewDocumentCommand` 的 static 單例視窗只檢查「存在就 `Activate`」，使用者切到另一個專案再按「圖說製作」會被帶回綁在上一個專案 package 的視窗 | 記住開窗時的 `Document`（`_documentOfWindow`，含 `IsValidObject`），不同專案就 `Close()` 再重新選套件開一個 |
+| Minor | 六支刷子從 `FireReviewWindow` 逐字複製到 4 個檔案（原則 4 要擋的「複製一份改名」），而且 `#F7F7F7`／`#1F4E79`／`#666666` 與 DESIGN §2.6 規定的 `#F5F6F7`／`#246BCE`／`#62666A` 不一致 | 抽成 `ReviewBrushes`（DESIGN §4.1 已登記）並 `Freeze()`；§2.6 規定的那三個色對齊面板，§2.6 沒規定的三個狀態色沿用原值。`SheetLayoutPreviewWindow` 的 `BlockingBrush`／`WarningBrush` 改指 `Fail`／`Pending`，紙張自己的灰留在原地 |
+| Nit | `LegendTextMetrics.Wrap` 斷點後只跳過 `' '`，而 `'\t'` 也是斷點，所以續行可能以 tab 開頭；`LegendContent.Of` 讀回來左右都 trim ⇒ 畫出去的與讀回來的分岔 ⇒ **每次重跑都改寫一個其實已經對的圖例** | 改成 `char.IsWhiteSpace`。守門測試 `NoContinuationLineStartsWithWhitespaceOfAnyKind`（已驗證未修正時會失敗；觸發要「半形不斷行長串剛好填滿一行＋下一字是 tab＋該段結尾落在全形字」） |
+| Nit | 其他 | `MinAreaDecimals` 命名並納入範圍守門測試；`SheetLayout.Regions` 改成建一次就留著（拖曳時每次 `MouseMove` 都讀）；`DocumentationChoices.LegendHost`／`ForHost` 改在建構式算一次；`Article164DrawingCommand.SlotSizeFeet` 補 slot null 的守門；`RevitLegendWriter` 的 doc comment 歸位（`IsViewNameTaken` 身上有兩組、`Read` 一組都沒有）；`SheetLayoutTemplate.SideColumnWidthMm` 的註解把「最寬的情形」改正為「最窄的配額」；`lineLimit = 0` 的語意寫進 schema 說明 |
+
+**reviewer 提出但未採用的一項**：`FireReviewDocumentModel.Produce` 單一方法 180 行，建議把圖例階段與圖紙階段
+各抽一個私有方法。純可讀性、不改行為，而這段還沒做過任何實機驗證——先留著，等 V-38～V-43 驗過再動。
+
 ### 6.3 待定
 
 - ~~摘要列的理由長度上限~~ **已定案**（2026-11-01，見 §6.2.12）：**斷行，不截斷**。寬度上限由

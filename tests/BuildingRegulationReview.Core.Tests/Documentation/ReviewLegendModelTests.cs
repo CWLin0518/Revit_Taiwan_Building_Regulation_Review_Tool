@@ -222,6 +222,50 @@ public class ReviewLegendModelTests
             string.Concat(limited.Lines.Select(line => line.Text)));
     }
 
+    [Theory]
+    // Width limits the settings allow, against text heights that leave the padding and the swatch
+    // column more than the whole width: with swatches the two take 5.8 × textHeight, so 40 mm (the
+    // floor on 圖例寬度上限) is already too narrow at any text height from 6.9 mm up.
+    [InlineData(40, 10)]
+    [InlineData(40, 7)]
+    [InlineData(100, 20)]
+    public void AWidthLimitTooNarrowToLeaveAnyRoomStillWrapsRatherThanGivingUpOnTheLimit(
+        double maxWidthMm, double textHeightMm)
+    {
+        // A coloured row, because the swatch column is only reserved when something has a colour and
+        // it is what takes the width past the limit.
+        var legend = Legend(new LegendBlock(
+            LegendBlockKind.ZoneAreaSummary,
+            new[]
+            {
+                new LegendRow(
+                    "甲區",
+                    string.Concat(Enumerable.Range(0, 50).Select(index => "外牆開口未符合防火時效要求" + (index % 10))),
+                    ZoneColor.FromHex("#FF0000"))
+            }));
+
+        var unlimited = legend.Draw(textHeightMm);
+        var limited = legend.Draw(textHeightMm, maxWidthMm);
+
+        // The floor LegendTextMetrics.MinLineEms sets, not the width that was asked for: a legend
+        // this narrow comes out wider than requested and reports itself through its slot. What must
+        // not happen is the limit being read as「no limit」and the legend printing one enormous line
+        // — the whole reason the width limit exists.
+        Assert.True(
+            limited.WidthMm < unlimited.WidthMm / 2,
+            $"limited={limited.WidthMm} unlimited={unlimited.WidthMm}");
+        Assert.True(limited.Lines.Count > unlimited.Lines.Count, limited.ToString());
+
+        // Still nothing left off.
+        Assert.Equal(
+            string.Concat(unlimited.Lines.Select(line => line.Text)),
+            string.Concat(limited.Lines.Select(line => line.Text)));
+
+        // Every line is held to the floor rather than to one or two characters.
+        var widest = limited.Lines.Max(line => LegendTextMetrics.EmWidth(line.Text));
+        Assert.True(widest >= LegendTextMetrics.MinLineEms / 2, widest.ToString());
+    }
+
     [Fact]
     public void ACappedRowPrintsTheLinesItWasAllowedAndSaysWhereTheRestWent()
     {

@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using BuildingRegulationReview.Application.Documentation;
+using BuildingRegulationReview.Application.Reviews;
 using Xunit;
 
 namespace BuildingRegulationReview.Core.Tests.Documentation;
@@ -321,5 +322,12 @@ public class DocumentationSettingsTests
         settings.WithMaxRowLines(DocumentationSettings.MaxRowLineLimit);
         Assert.Throws<ArgumentOutOfRangeException>(
             () => settings.WithMaxRowLines(DocumentationSettings.MaxRowLineLimit + 1));
+
+        settings.WithAreaDecimals(DocumentationSettings.MinAreaDecimals);
+        settings.WithAreaDecimals(ReviewValueText.MaxFixedDecimals);
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => settings.WithAreaDecimals(DocumentationSettings.MinAreaDecimals - 1));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => settings.WithAreaDecimals(ReviewValueText.MaxFixedDecimals + 1));
     }
 }

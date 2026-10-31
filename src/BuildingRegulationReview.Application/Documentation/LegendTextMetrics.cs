@@ -112,9 +112,13 @@ public static class LegendTextMetrics
             lines.Add(line.Substring(start, taken).TrimEnd());
             start += taken;
 
-            // A break that landed on spaces would otherwise start the next line with them, and the
-            // trim that follows would make the line narrower than it measured.
-            while (start < line.Length && line[start] == ' ') start++;
+            // A break that landed on whitespace would otherwise start the next line with it, and the
+            // trim that follows would make the line narrower than it measured. Every kind of
+            // whitespace has to go, not just the space: a tab is a break too (HalfWidthBreaks), and
+            // LegendContent.Of trims both ends of what it reads back — a continuation line that
+            // began with a tab would differ from the line read back and every re-run would rewrite
+            // a legend that already said the right thing.
+            while (start < line.Length && char.IsWhiteSpace(line[start])) start++;
         }
 
         // Trimming the end of a piece can empty it when the break fell among spaces.

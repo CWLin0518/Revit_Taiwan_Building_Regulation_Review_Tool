@@ -168,6 +168,20 @@ public sealed class RevitLegendWriter
     public LegendTemplateChoice Decide(string? requestedTemplateName) =>
         LegendTemplateChoice.Decide(requestedTemplateName, Availability(), Templates());
 
+    /// <summary>
+    /// Whether a view name is already used in the project, for
+    /// <see cref="LegendUpdatePlan.Build"/>'s <c>isNameTaken</c>.
+    /// </summary>
+    /// <remarks>
+    /// Case-insensitive, and over every view rather than only the legends: Revit's own uniqueness
+    /// rule is what this has to predict, and it spans views of every kind. The same probe as
+    /// <c>RevitDraftingViewWriter</c>, in the class that owns the creation it guards.
+    /// </remarks>
+    public bool IsViewNameTaken(string name) => !string.IsNullOrWhiteSpace(name) && new FilteredElementCollector(_document)
+        .OfClass(typeof(View))
+        .Cast<View>()
+        .Any(view => string.Equals(view.Name, name, StringComparison.OrdinalIgnoreCase));
+
     // ---- reading back --------------------------------------------------------------------------
 
     /// <summary>
@@ -186,20 +200,6 @@ public sealed class RevitLegendWriter
     /// legend beside it.
     /// </para>
     /// </remarks>
-    /// <summary>
-    /// Whether a view name is already used in the project, for
-    /// <see cref="LegendUpdatePlan.Build"/>'s <c>isNameTaken</c>.
-    /// </summary>
-    /// <remarks>
-    /// Case-insensitive, and over every view rather than only the legends: Revit's own uniqueness
-    /// rule is what this has to predict, and it spans views of every kind. The same probe as
-    /// <c>RevitDraftingViewWriter</c>, in the class that owns the creation it guards.
-    /// </remarks>
-    public bool IsViewNameTaken(string name) => !string.IsNullOrWhiteSpace(name) && new FilteredElementCollector(_document)
-        .OfClass(typeof(View))
-        .Cast<View>()
-        .Any(view => string.Equals(view.Name, name, StringComparison.OrdinalIgnoreCase));
-
     public IReadOnlyList<ExistingLegendView> Read(ReviewPackage package)
     {
         if (package is null) throw new ArgumentNullException(nameof(package));

@@ -31,12 +31,13 @@ namespace BuildingRegulationReview.FireReview
     /// </remarks>
     internal sealed class FireReviewWindow : Window
     {
-        private static readonly Brush FailBrush = new SolidColorBrush(Color.FromRgb(0xC0, 0x39, 0x2B));
-        private static readonly Brush PendingBrush = new SolidColorBrush(Color.FromRgb(0xB8, 0x6E, 0x00));
-        private static readonly Brush PassBrush = new SolidColorBrush(Color.FromRgb(0x1E, 0x7B, 0x34));
-        private static readonly Brush MutedBrush = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66));
-        private static readonly Brush HeadingBrush = new SolidColorBrush(Color.FromRgb(0x1F, 0x4E, 0x79));
-        private static readonly Brush PanelBrush = new SolidColorBrush(Color.FromRgb(0xF7, 0xF7, 0xF7));
+        // The one palette every review window shares (DESIGN.md §2.6, §4.1).
+        private static readonly Brush FailBrush = ReviewBrushes.Fail;
+        private static readonly Brush PendingBrush = ReviewBrushes.Pending;
+        private static readonly Brush PassBrush = ReviewBrushes.Pass;
+        private static readonly Brush MutedBrush = ReviewBrushes.Muted;
+        private static readonly Brush HeadingBrush = ReviewBrushes.Heading;
+        private static readonly Brush PanelBrush = ReviewBrushes.Panel;
 
         /// <summary>The 標籤 column of the detail pane, wide enough for 「Revit 元素編號」 at this size.</summary>
         private const double LabelColumnWidth = 118;

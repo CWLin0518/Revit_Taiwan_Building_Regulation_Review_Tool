@@ -286,8 +286,14 @@ public sealed class ReviewLegendModel
         // What is left for text once the padding and the swatch column have had their share. A limit
         // that leaves nothing at all is held to LegendTextMetrics.MinLineEms, so the legend comes out
         // wider than asked for and says so through its slot rather than printing one glyph a line.
+        // The floor has to be applied here rather than left to LegendTextMetrics.Limit: that reads
+        // "nothing at all" as "no limit", which would turn a narrow sheet into an unwrapped legend —
+        // the one thing a width limit exists to prevent. Zero still means no limit, so a caller that
+        // gave no width keeps passing zero through.
         var maxEms = maxWidthMm.HasValue
-            ? (maxWidthMm.Value - (padding * 2) - swatchColumn) / textHeightMm
+            ? Math.Max(
+                LegendTextMetrics.MinLineEms,
+                (maxWidthMm.Value - (padding * 2) - swatchColumn) / textHeightMm)
             : 0;
 
         // Laid out once, then measured and placed from the same list, so the size and the geometry

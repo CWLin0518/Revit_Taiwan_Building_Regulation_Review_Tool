@@ -199,7 +199,14 @@ namespace BuildingRegulationReview
             SheetLayout layout,
             string slotKey)
         {
-            var region = layout.Slot(slotKey).Region;
+            // Both slots are put in by this command and 重新排版 keeps every request, so a missing one
+            // would be a bug here rather than anything the user did — said plainly instead of
+            // surfacing as a NullReferenceException from inside a transaction.
+            var slot = layout.Slot(slotKey)
+                ?? throw new InvalidOperationException(
+                    $"The sheet layout has no slot '{slotKey}'; it was arranged from a plan that asked for one.");
+
+            var region = slot.Region;
             return (
                 PlanUnits.MillimetersToFeet(region.CenterXMm),
                 PlanUnits.MillimetersToFeet(region.CenterYMm),

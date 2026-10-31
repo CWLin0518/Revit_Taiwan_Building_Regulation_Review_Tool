@@ -39,6 +39,15 @@ public sealed class DocumentationChoices
         LegendTemplates = new ReadOnlyCollection<LegendTemplateOption>(
             (legendTemplates ?? Array.Empty<LegendTemplateOption>()).Where(option => option is not null).ToList());
         LegendHosts = legendHosts;
+
+        // Decided once, here, rather than on every read: this type never changes after it is built,
+        // and the panel asks for the host and the filtered list four times while filling two
+        // dropdowns.
+        LegendHost = LegendTemplateChoice.Decide(null, LegendHosts, LegendTemplates).Host;
+        ForHost = new ReadOnlyCollection<LegendTemplateOption>(
+            LegendHost is LegendHostKind host
+                ? LegendTemplates.Where(option => option.Host == host).ToList()
+                : new List<LegendTemplateOption>());
     }
 
     /// <summary>
@@ -68,16 +77,14 @@ public sealed class DocumentationChoices
     /// <see cref="LegendHosts"/> here, so that the host the dropdown filters by cannot drift from
     /// the host the run will actually use (AGENT.md 原則 4).
     /// </remarks>
-    public LegendHostKind? LegendHost => LegendTemplateChoice.Decide(null, LegendHosts, LegendTemplates).Host;
+    public LegendHostKind? LegendHost { get; }
 
     /// <summary>
     /// The templates worth offering for a field whose value will be applied to
     /// <see cref="LegendHost"/>: those belonging to that kind of view, in the order the adapter read
     /// them. Empty when the project can host no legend at all.
     /// </summary>
-    public IReadOnlyList<LegendTemplateOption> ForHost => LegendHost is LegendHostKind host
-        ? LegendTemplates.Where(option => option.Host == host).ToList()
-        : (IReadOnlyList<LegendTemplateOption>)Array.Empty<LegendTemplateOption>();
+    public IReadOnlyList<LegendTemplateOption> ForHost { get; }
 
     public override string ToString() => string.Format(
         CultureInfo.InvariantCulture,

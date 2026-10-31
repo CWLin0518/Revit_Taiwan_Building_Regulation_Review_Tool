@@ -71,6 +71,23 @@ public class LegendTextMetricsTests
     }
 
     [Fact]
+    public void NoContinuationLineStartsWithWhitespaceOfAnyKind()
+    {
+        // An unbroken half-width run that fills the line exactly, then a tab, then text that runs
+        // past the next line too: the first break lands on the tab, so the second piece starts on
+        // it, and because that piece ends on 全形 text it is not backed up to a break point and the
+        // tab stays at its front. A continuation line that began with whitespace would differ from
+        // the line LegendContent.Of reads back (it trims both ends), and every re-run would rewrite
+        // a legend that already said the right thing.
+        var run = new string('a', (int)(Ems / 0.55));
+        var lines = LegendTextMetrics.Wrap(
+            run + "\t" + new string('b', 20) + new string('甲', 10), Ems);
+
+        Assert.True(lines.Count > 1);
+        Assert.All(lines, line => Assert.Equal(line.Trim(), line));
+    }
+
+    [Fact]
     public void OneUnbrokenRunWiderThanTheWholeLineIsSplitRatherThanAllowedToOverflow()
     {
         var id = new string('a', 80);

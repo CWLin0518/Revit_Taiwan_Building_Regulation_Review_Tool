@@ -65,7 +65,8 @@
 ### 2.6 視覺與用字
 
 - 沿用目前面板的視覺：底色 `#F5F6F7`、卡片白底＋`#DDE0E3` 細框＋圓角 4、強調色 `#246BCE`、次要文字 `#62666A`、
-  標題 20pt SemiBold。新視窗沿用同一組色彩，不另訂主題。
+  標題 20pt SemiBold。新視窗沿用同一組色彩，不另訂主題——視窗端的這三個色連同三個狀態色（未符合／待確認／符合）
+  都只定義在 `ReviewBrushes`（§4.1），不要在視窗裡各自寫一組色值。
 - 寬度以面板最小寬度 300 px 設計，文字一律可折行，不出現水平捲軸。
 - 介面文字繁體中文；法條寫法統一為「建築技術規則建築設計施工編第 N 條」。
 - 元素以 Revit 元素編號（ElementId）稱呼，數值以條文單位呈現（`㎡`、`m`、`分鐘`），規則同防火檢討 spec §11.7.1。
@@ -106,6 +107,7 @@
 | 排版預覽視窗 | `Documentation/SheetLayoutPreviewWindow.cs` | 吃一個 `SheetLayout`（§4.2），畫出紙張、保留區與每個視埠，拖曳安排位置，隨拖曳列出重疊／超出邊界／放不下，並提供「重新排版」；有擋下的問題時「確定」停用。視窗只負責顯示與拖曳，位置與碰撞一律問 `SheetLayout`，不自己算一套。回傳 `Placements`（＝`SheetLayout.Regions`），呼叫端原樣交給 `SheetLayout.Arrange` 的人工位置就會做出使用者確認的那張圖。第 164 條圖說與防火檢討圖說製作共用 |
 | 圖說設定欄位 | `Documentation/DocumentationSettingsEditor.cs` | 收合式 `Expander`「圖說設定」，`DocumentationSettings` 的八個欄位（文字高度、面積小數位、圖號前綴、圖例寬度上限、每列最多行數、圖框、圖例樣板、是否放單線圖）。範圍一律取 `DocumentationSettings` 宣告的常數並以中文說明，驗不過就不組設定（`TryBuild`）；`BuildOrDefault` 給「不該因為打錯字而失敗」的讀取路徑用。自己不讀模型——兩個下拉由呼叫端在 API context 讀好 `DocumentationChoices` 再 `ShowChoices`。任何要讓使用者設定圖說版面的工具都用這個，不要各自做一組欄位 |
 | 圖框與文字大小 | `Article164TitleBlockWindow` | 選圖框族群類型與文字高度（第 164 條專用，尚未共用；日後可改用上一列的 `DocumentationSettingsEditor`） |
+| 視窗配色 | `ReviewBrushes.cs` | 所有檢討視窗共用的六支刷子：`Fail`（未符合）、`Pending`（待確認／需更新）、`Pass`（符合）、`Muted`（次要文字）、`Heading`（標題／強調）、`Panel`（視窗底色）。`Muted`／`Heading`／`Panel` 就是 §2.6 面板那三個色，`Fail`／`Pending`／`Pass` 是 §2.6 沒規定的狀態色。新視窗一律從這裡取，不要再各自 `new SolidColorBrush`；**模型裡**未符合的紅色仍只能從 `ReviewMarkupColors.Fail` 取，與這裡無關 |
 
 ### 4.2 Application／Domain
 

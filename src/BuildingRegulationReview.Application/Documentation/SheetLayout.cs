@@ -48,6 +48,9 @@ public sealed class SheetLayout
     /// </summary>
     private readonly IReadOnlyList<SheetLayoutIssue> _reported;
 
+    /// <summary><see cref="Regions"/>, once it has been asked for.</summary>
+    private IReadOnlyDictionary<string, SheetRegion>? _regions;
+
     private SheetLayout(SheetLayoutTemplate template, IEnumerable<ViewportSlot> slots, IEnumerable<SheetLayoutIssue>? reported = null)
     {
         Template = template;
@@ -87,8 +90,14 @@ public sealed class SheetLayout
     /// positions in, so a layout the user has arranged can be handed back to it and come out
     /// unchanged. This is what the preview window returns and what the run is then built from.
     /// </summary>
-    public IReadOnlyDictionary<string, SheetRegion> Regions => new ReadOnlyDictionary<string, SheetRegion>(
-        Slots.ToDictionary(slot => slot.Key, slot => slot.Region, StringComparer.Ordinal));
+    /// <remarks>
+    /// Built once and kept: a layout never changes after it is constructed (an arrangement is a new
+    /// <see cref="SheetLayout"/>), and the preview window reads this on every mouse move while a box
+    /// is being dragged.
+    /// </remarks>
+    public IReadOnlyDictionary<string, SheetRegion> Regions => _regions ??=
+        new ReadOnlyDictionary<string, SheetRegion>(
+            Slots.ToDictionary(slot => slot.Key, slot => slot.Region, StringComparer.Ordinal));
 
     public ViewportSlot? Slot(string? key) =>
         key is not null && _byKey.TryGetValue(key.Trim(), out var slot) ? slot : null;

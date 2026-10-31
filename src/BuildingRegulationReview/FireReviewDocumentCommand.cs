@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Windows.Interop;
+using Autodesk.Revit.DB;
 using Autodesk.Revit.UI;
 using BuildingRegulationReview.FireReview;
 using BuildingRegulationReview.RegionEditor;
@@ -26,6 +27,14 @@ namespace BuildingRegulationReview
         private static ExternalEvent _event;
         private static RequestHandler _handler;
 
+        /// <summary>
+        /// The project <see cref="_window"/> was opened for. A window is bound to one 檢討套件, which
+        /// belongs to one project, so it must not be handed back to a user who has since switched
+        /// projects — its requests would run against the new document while the verdict on screen is
+        /// about a package that is not in it.
+        /// </summary>
+        private static Document _documentOfWindow;
+
         /// <summary>檢討面板的進入點。</summary>
         internal static Result Run(UIApplication application, ref string message)
         {
@@ -38,8 +47,15 @@ namespace BuildingRegulationReview
 
             if (_window != null)
             {
-                _window.Activate();
-                return Result.Succeeded;
+                if (IsWindowOf(document))
+                {
+                    _window.Activate();
+                    return Result.Succeeded;
+                }
+
+                // Another project: close it and pick a package out of the one in front of the user.
+                // Closed clears every static below, so what follows builds a fresh window.
+                _window.Close();
             }
 
             var choice = ReviewPackagePicker.Choose(application, document, DialogTitle,
@@ -58,17 +74,28 @@ namespace BuildingRegulationReview
                 }
             };
             new WindowInteropHelper(_window).Owner = application.MainWindowHandle;
+            _documentOfWindow = document;
             _window.Closed += (_, __) =>
             {
                 _event?.Dispose();
                 _event = null;
                 _handler = null;
                 _window = null;
+                _documentOfWindow = null;
             };
             _window.Show();
             _window.RequestScan();
             return Result.Succeeded;
         }
+
+        /// <summary>
+        /// Whether the open window belongs to this project. A document that has since been closed is
+        /// not the same project as anything, so the window goes with it.
+        /// </summary>
+        private static bool IsWindowOf(Document document) =>
+            _documentOfWindow != null
+            && _documentOfWindow.IsValidObject
+            && ReferenceEquals(_documentOfWindow, document);
 
         /// <summary>Runs the window's requests in order, in Revit's API context.</summary>
         private sealed class RequestHandler : IExternalEventHandler

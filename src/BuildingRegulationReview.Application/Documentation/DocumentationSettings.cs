@@ -39,6 +39,16 @@ public sealed class DocumentationSettings
     /// <summary>The largest printed text height a user may ask for, in millimetres on the paper.</summary>
     public const double MaxTextHeightMm = 20;
 
+    /// <summary>
+    /// The fewest decimals an area may be printed to: none at all. Named rather than written as a
+    /// literal wherever the range is checked, for the same reason as every other bound here — the
+    /// panel's field, the MCP schema and the constructor have to agree, and
+    /// <c>DocumentationSettingsTests.TheRangesItDeclaresAreTheRangesItAccepts</c> can only guard a
+    /// bound that has a name. The upper bound is <see cref="ReviewValueText.MaxFixedDecimals"/>,
+    /// which already has one.
+    /// </summary>
+    public const int MinAreaDecimals = 0;
+
     /// <summary>The prefix of the sheet number, before the storey: <c>FR-3F</c>.</summary>
     public const string DefaultSheetNumberPrefix = "FR";
 
@@ -75,10 +85,10 @@ public sealed class DocumentationSettings
             throw new ArgumentOutOfRangeException(
                 nameof(textHeightMm),
                 $"A printed text height is between {MinTextHeightMm} and {MaxTextHeightMm} mm.");
-        if (areaDecimals < 0 || areaDecimals > ReviewValueText.MaxFixedDecimals)
+        if (areaDecimals < MinAreaDecimals || areaDecimals > ReviewValueText.MaxFixedDecimals)
             throw new ArgumentOutOfRangeException(
                 nameof(areaDecimals),
-                $"A drawing prints 0 to {ReviewValueText.MaxFixedDecimals} decimals.");
+                $"A drawing prints {MinAreaDecimals} to {ReviewValueText.MaxFixedDecimals} decimals.");
 
         var prefix = sheetNumberPrefix?.Trim();
         if (prefix is not null && prefix.Length == 0)

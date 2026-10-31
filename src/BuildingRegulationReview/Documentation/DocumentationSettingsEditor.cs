@@ -41,7 +41,16 @@ namespace BuildingRegulationReview.Documentation
 
         private const string NoLegendTemplate = "（不套用視圖樣板）";
 
-        private static readonly Brush MutedBrush = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66));
+        private static readonly Brush MutedBrush = ReviewBrushes.Muted;
+
+        /// <summary>
+        /// The paper template of whatever <see cref="Show"/> was last given, carried through
+        /// <see cref="TryBuild"/>. No field edits it — there is none for the paper — and that is
+        /// precisely why it has to be remembered rather than left out: a caller that showed settings
+        /// on another paper would otherwise get A1 back from the first button press, and the default
+        /// width limit is read off this template (<c>DocumentationSettings.LegendWidthLimitMm</c>).
+        /// </summary>
+        private SheetLayoutTemplate _layout;
 
         private readonly TextBox _textHeight = Entry(
             "圖例與圖紙上文字印在紙上的高度（公釐）。");
@@ -123,7 +132,11 @@ namespace BuildingRegulationReview.Documentation
             // The control opens showing the defaults rather than empty boxes, so a user who expands
             // it sees what the run would have done and changes one field.
             Show(DocumentationSettings.Default);
-            ShowChoices(DocumentationChoices.Empty);
+
+            // Only the dropdowns, and deliberately not ShowChoices: an empty DocumentationChoices is
+            //「沒有讀過這個專案」, not「這個專案什麼都沒有」, and the notes ShowChoices writes would
+            // state the second. Nothing is said about the project until it has actually been read.
+            FillChoices(DocumentationChoices.Empty);
         }
 
         /// <summary>Puts a settings object into the fields — the defaults, or what a run last used.</summary>
@@ -131,6 +144,7 @@ namespace BuildingRegulationReview.Documentation
         {
             if (settings == null) throw new ArgumentNullException(nameof(settings));
 
+            _layout = settings.Layout;
             _textHeight.Text = settings.TextHeightMm.ToString("0.##", CultureInfo.InvariantCulture);
             _areaDecimals.Text = settings.AreaDecimals.ToString(CultureInfo.InvariantCulture);
             _sheetNumberPrefix.Text = settings.SheetNumberPrefix;
@@ -153,10 +167,7 @@ namespace BuildingRegulationReview.Documentation
         {
             if (choices == null) throw new ArgumentNullException(nameof(choices));
 
-            Fill(_titleBlock, ProjectDecidesTitleBlock,
-                choices.TitleBlocks.Select(option => option.Name));
-            Fill(_legendTemplate, NoLegendTemplate,
-                choices.ForHost.Select(option => option.Name));
+            FillChoices(choices);
 
             // No title block in the project is worth saying out loud: the sheet is created without
             // one and the run reports it, but a user looking at an empty dropdown would read it as
@@ -182,6 +193,19 @@ namespace BuildingRegulationReview.Documentation
         }
 
         /// <summary>
+        /// The two dropdowns, without the notes about the project that <see cref="ShowChoices"/>
+        /// writes beside them. What the constructor uses, so the control opens with the fallback
+        /// entries selectable and says nothing about a project it has not read.
+        /// </summary>
+        private void FillChoices(DocumentationChoices choices)
+        {
+            Fill(_titleBlock, ProjectDecidesTitleBlock,
+                choices.TitleBlocks.Select(option => option.Name));
+            Fill(_legendTemplate, NoLegendTemplate,
+                choices.ForHost.Select(option => option.Name));
+        }
+
+        /// <summary>
         /// The settings the fields describe, or the first thing wrong with them in words a user can
         /// act on. Builds nothing and reports no error when it returns true with everything valid.
         /// </summary>
@@ -194,7 +218,8 @@ namespace BuildingRegulationReview.Documentation
                     "公釐", out var textHeightMm, out error))
                 return false;
 
-            if (!Integer(_areaDecimals, "面積小數位", 0, ReviewValueText.MaxFixedDecimals,
+            if (!Integer(_areaDecimals, "面積小數位",
+                    DocumentationSettings.MinAreaDecimals, ReviewValueText.MaxFixedDecimals,
                     out var areaDecimals, out error))
                 return false;
 
@@ -222,7 +247,7 @@ namespace BuildingRegulationReview.Documentation
             try
             {
                 settings = new DocumentationSettings(
-                    layout: null,
+                    layout: _layout,
                     textHeightMm: textHeightMm,
                     areaDecimals: areaDecimals,
                     titleBlockTypeName: Selected(_titleBlock),

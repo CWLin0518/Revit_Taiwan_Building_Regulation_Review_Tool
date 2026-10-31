@@ -451,7 +451,8 @@ namespace BuildingRegulationReview.Mcp.FireReview
         // second (DocumentOutputTool).
 
         private const string DocumentLineLimitDescription =
-            "報告的每一個區塊最多回傳幾行。lineCount 與 truncated 永遠說出全部有幾行；要看完整內容就把這個值開大。";
+            "報告的每一個區塊最多回傳幾行。lineCount 與 truncated 永遠說出全部有幾行；要看完整內容就把這個值開大。" +
+            "0 表示只要行數不要內容：每個區塊回空的 lines 與 truncated=true，用來先看報告有多大。";
 
         private static JsonObject DocumentLineLimitSchema() => JsonSchema.Integer(
             DocumentLineLimitDescription, 0, 500, DocumentLineLimit);
@@ -484,7 +485,8 @@ namespace BuildingRegulationReview.Mcp.FireReview
 
             properties["areaDecimals"] = JsonSchema.Integer(
                 "圖紙上所有面積統一印到幾位小數。",
-                0, ReviewValueText.MaxFixedDecimals, ReviewSummaryRow.DefaultDecimals);
+                DocumentationSettings.MinAreaDecimals, ReviewValueText.MaxFixedDecimals,
+                ReviewSummaryRow.DefaultDecimals);
 
             properties["titleBlockTypeName"] = JsonSchema.NullableString(
                 "建立圖紙要用的圖框類型，格式是「家族名 : 類型名」；" +
@@ -539,7 +541,8 @@ namespace BuildingRegulationReview.Mcp.FireReview
                         DocumentationSettings.MaxTextHeightMm)
                         ?? DocumentationSettings.DefaultTextHeightMm,
                     areaDecimals: arguments.OptionalInt(
-                        "areaDecimals", ReviewSummaryRow.DefaultDecimals, 0, ReviewValueText.MaxFixedDecimals),
+                        "areaDecimals", ReviewSummaryRow.DefaultDecimals,
+                        DocumentationSettings.MinAreaDecimals, ReviewValueText.MaxFixedDecimals),
                     titleBlockTypeName: arguments.OptionalString("titleBlockTypeName"),
                     legendTemplateName: arguments.OptionalString("legendTemplateName"),
                     includeSingleLineDiagram: arguments.OptionalBool("includeSingleLineDiagram", true),
@@ -643,10 +646,14 @@ namespace BuildingRegulationReview.Mcp.FireReview
                         {
                             ["slotKey"] = JsonSchema.String(
                                 "視埠代號，就是 produced.layout.slots[].key：plan（檢討平面圖）、legend（圖例）、diagram（區劃單線圖）。"),
-                            ["centerXMm"] = JsonSchema.NullableNumber(
-                                "視埠中心離圖紙左下角的水平距離（公釐）。", 0),
-                            ["centerYMm"] = JsonSchema.NullableNumber(
-                                "視埠中心離圖紙左下角的垂直距離（公釐，向上為正）。", 0)
+                            // Number 而不是 NullableNumber：兩者都在 required 裡，宣告成可為 null
+                            // 會讓代理以為傳 null 可以，而實際上傳 null 會被擋下來。上限不寫死在
+                            // schema 裡，因為它是那張紙的尺寸（圖框樣板決定），只有算過才知道；
+                            // 傳超出範圍時錯誤訊息會講出實際的上限。
+                            ["centerXMm"] = JsonSchema.Number(
+                                "視埠中心離圖紙左下角的水平距離（公釐），不得超過圖紙寬度。", 0),
+                            ["centerYMm"] = JsonSchema.Number(
+                                "視埠中心離圖紙左下角的垂直距離（公釐，向上為正），不得超過圖紙高度。", 0)
                         },
                         "slotKey", "centerXMm", "centerYMm"),
                     "要指定位置的視埠。沒列到的視埠照原本的排版擺放。" +
@@ -735,12 +742,18 @@ namespace BuildingRegulationReview.Mcp.FireReview
                     throw new McpToolException("無法指定視埠位置，因為這次沒有任何可以放上圖紙的視圖。");
 
                 var layout = trial.Layout;
+
+                // 範圍用這張紙本身，而不是一個寫死的大數字：中心點落在紙外沒有意義，而範圍講得出
+                // 具體數字，代理才知道自己錯在哪（視埠只有一部分超出邊界的情形由排版檢查擋）。
+                var paperWidthMm = layout.Template.PaperWidthMm;
+                var paperHeightMm = layout.Template.PaperHeightMm;
+
                 foreach (var item in requested)
                 {
                     var placement = McpToolArguments.Of(item, "placements");
                     var slotKey = placement.RequireString("slotKey");
-                    var centerXMm = Millimeters(placement, "centerXMm", slotKey);
-                    var centerYMm = Millimeters(placement, "centerYMm", slotKey);
+                    var centerXMm = Millimeters(placement, "centerXMm", slotKey, paperWidthMm);
+                    var centerYMm = Millimeters(placement, "centerYMm", slotKey, paperHeightMm);
 
                     if (layout.Slot(slotKey) == null)
                         throw new McpToolException(
@@ -753,9 +766,13 @@ namespace BuildingRegulationReview.Mcp.FireReview
                 return layout.Regions;
             }
 
-            private static double Millimeters(McpToolArguments placement, string name, string slotKey) =>
-                placement.OptionalNumber(name, 0)
-                ?? throw new McpToolException($"「{slotKey}」的 {name} 必須是不小於 0 的數字（公釐）。");
+            private static double Millimeters(
+                McpToolArguments placement, string name, string slotKey, double maxMm) =>
+                placement.OptionalNumber(name, 0, maxMm)
+                ?? throw new McpToolException(
+                    $"「{slotKey}」的 {name} 必須是 0 到 " +
+                    maxMm.ToString("0.#", CultureInfo.InvariantCulture) +
+                    " 之間的數字（公釐），不能留空。");
         }
 
         private sealed class DocumentOutputTool : RevitMcpTool

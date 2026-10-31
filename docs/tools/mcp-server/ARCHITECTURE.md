@@ -203,7 +203,11 @@ HTTP 200 application/json
 
 `fire_review_document_run` 的 `dryRun` **預設是 true**，和 `fire_review_run`、`fire_review_set_parameters`（預設 false）不同：它建立的是圖例視圖與圖紙這類使用者會在專案瀏覽器裡看到的東西，所以要寫進模型必須明確傳 `dryRun=false`。回傳一律回報 `dryRun` 的實際值。
 
-`fire_review_document_run` 的 `placements` 是面板「排版預覽」的代理版：一個 `slotKey`（就是 `produced.layout.slots[].key`：`plan`、`legend`、`diagram`）加上視埠中心離圖紙左下角的公釐值。先用 `dryRun` 跑一次、從 `produced.layout` 讀紙張尺寸與每個視埠現在的位置與大小，再決定要放哪裡。工具內部會先試算一次（整批復原，不留痕跡）拿到本次的視埠大小，把中心點套上去，再照 `dryRun` 的值真的跑；重疊與超出邊界照樣檢查，有擋下的問題就一個視埠都不放。`slotKey` 不在本次圖紙上時會直接回報錯誤並列出可用的 key。
+`fire_review_document_run` 的 `placements` 是面板「排版預覽」的代理版：一個 `slotKey`（就是 `produced.layout.slots[].key`：`plan`、`legend`、`diagram`）加上視埠中心離圖紙左下角的公釐值。先用 `dryRun` 跑一次、從 `produced.layout` 讀紙張尺寸與每個視埠現在的位置與大小，再決定要放哪裡。工具內部會先試算一次（整批復原，不留痕跡）拿到本次的視埠大小，把中心點套上去，再照 `dryRun` 的值真的跑；重疊與超出邊界照樣檢查，有擋下的問題就一個視埠都不放。`slotKey` 不在本次圖紙上時會直接回報錯誤並列出可用的 key。兩個中心點座標**必填且不接受 null**，範圍是 0 到那張紙的寬／高（圖框樣板決定，所以上限不寫在 schema 裡，傳超出範圍時錯誤訊息會講出實際數字）；視埠只有一部分超出邊界的情形仍由排版檢查回報，不在這一層擋。
+
+`fire_review_document_run` 在 **`dryRun=true` 時不回傳圖例的 id**：`produced.legend` 的 `viewUniqueId` 與 `viewElementId` 為 null、`rememberedUniqueIds` 為空陣列（`hasView`、`created`、`failure` 照常）。圖例是先建立並提交、最後才由外層交易群組整批復原的，所以試跑結束後那些 id 指向已經不存在的元素；圖紙那邊本來就不帶 id，兩者現在一致。要拿得到 id 就跑 `dryRun=false`，或事後用 `fire_review_document_get_output` 讀模型現狀。
+
+三個工具的 `lineLimit` 傳 **0** 表示「只要行數不要內容」：每一塊回空的 `lines` 與 `truncated=true`，`lineCount` 照樣說出全部有幾行，用來先看報告有多大。
 
 `fire_review_document_check` 與 `_document_run` 的**圖說設定參數**是面板「圖說設定」那一組欄位的代理版，兩個工具開的是同一組八個，全部可省略（省略就是 `DocumentationSettings` 的預設值）：`textHeightMm`（0.5～20，預設 2.5）、`areaDecimals`（0～4，預設 2）、`sheetNumberPrefix`（不可空白，預設 `FR`）、`legendMaxWidthMm`（40～2000 或 null＝依圖框樣板側欄）、`maxRowLines`（0＝不限行數，最多 20）、`titleBlockTypeName`、`legendTemplateName`（兩者 null＝由專案決定／不套用）、`includeSingleLineDiagram`（預設 true）。
 

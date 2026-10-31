@@ -1,6 +1,7 @@
 using System;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Media;
 using Autodesk.Revit.UI;
 using BuildingRegulationReview.Application.Documentation;
@@ -29,12 +30,13 @@ namespace BuildingRegulationReview.FireReview
     /// </remarks>
     internal sealed class FireReviewDocumentWindow : Window
     {
-        private static readonly Brush FailBrush = new SolidColorBrush(Color.FromRgb(0xC0, 0x39, 0x2B));
-        private static readonly Brush PendingBrush = new SolidColorBrush(Color.FromRgb(0xB8, 0x6E, 0x00));
-        private static readonly Brush PassBrush = new SolidColorBrush(Color.FromRgb(0x1E, 0x7B, 0x34));
-        private static readonly Brush MutedBrush = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66));
-        private static readonly Brush HeadingBrush = new SolidColorBrush(Color.FromRgb(0x1F, 0x4E, 0x79));
-        private static readonly Brush PanelBrush = new SolidColorBrush(Color.FromRgb(0xF7, 0xF7, 0xF7));
+        // The one palette every review window shares (DESIGN.md §2.6, §4.1).
+        private static readonly Brush FailBrush = ReviewBrushes.Fail;
+        private static readonly Brush PendingBrush = ReviewBrushes.Pending;
+        private static readonly Brush PassBrush = ReviewBrushes.Pass;
+        private static readonly Brush MutedBrush = ReviewBrushes.Muted;
+        private static readonly Brush HeadingBrush = ReviewBrushes.Heading;
+        private static readonly Brush PanelBrush = ReviewBrushes.Panel;
 
         private readonly Guid _packageId;
 
@@ -184,23 +186,31 @@ namespace BuildingRegulationReview.FireReview
             SetBusy(true, "正在讀取檢討結果…");
             Post(application =>
             {
-                var document = application.ActiveUIDocument?.Document;
-                if (document == null)
+                try
                 {
+                    var document = application.ActiveUIDocument?.Document;
+                    if (document == null)
+                    {
+                        SetBusy(false, string.Empty);
+                        ShowVerdict("找不到作用中的 Revit 專案。", FailBrush);
+                        return;
+                    }
+
+                    // The dropdowns are filled from the same request as the scan: both are reads of
+                    // the model and neither may happen anywhere but here (ARCHITECTURE §6.2.13).
+                    _settings.ShowChoices(FireReviewDocumentModel.ReadChoices(document));
+
+                    // acceptRuleSetUpdate is false on purpose: 圖說製作 prints a stored run, and
+                    // switching the project to today's rule version is 開始檢討's decision to offer,
+                    // not this one's.
+                    var scan = FireReviewModel.TryScan(document, _packageId, acceptRuleSetUpdate: false);
+                    Apply(scan);
                     SetBusy(false, string.Empty);
-                    ShowVerdict("找不到作用中的 Revit 專案。", FailBrush);
-                    return;
                 }
-
-                // The dropdowns are filled from the same request as the scan: both are reads of the
-                // model and neither may happen anywhere but here (ARCHITECTURE §6.2.13).
-                _settings.ShowChoices(FireReviewDocumentModel.ReadChoices(document));
-
-                // acceptRuleSetUpdate is false on purpose: 圖說製作 prints a stored run, and switching
-                // the project to today's rule version is 開始檢討's decision to offer, not this one's.
-                var scan = FireReviewModel.TryScan(document, _packageId, acceptRuleSetUpdate: false);
-                Apply(scan);
-                SetBusy(false, string.Empty);
+                finally
+                {
+                    ReleaseBusy();
+                }
             });
         }
 
@@ -214,23 +224,30 @@ namespace BuildingRegulationReview.FireReview
             SetBusy(true, dryRun ? "正在試算圖說…" : "正在產生圖說…");
             Post(application =>
             {
-                var document = application.ActiveUIDocument?.Document;
-                if (document == null)
+                try
                 {
+                    var document = application.ActiveUIDocument?.Document;
+                    if (document == null)
+                    {
+                        SetBusy(false, string.Empty);
+                        ShowVerdict("找不到作用中的 Revit 專案，這次沒有產生圖說。", FailBrush);
+                        return;
+                    }
+
+                    var result = FireReviewDocumentModel.TryProduce(document, _scan, settings, mode, dryRun);
+
+                    // The package now remembers its sheet and its legend views. Keeping that on the
+                    // scan is what makes a second 產生圖說 update the same sheet instead of creating
+                    // another one (spec 12.4「重跑不新增重複 Sheet」).
+                    if (!dryRun && result.Package != null) _scan.Package = result.Package;
+
+                    Apply(result);
                     SetBusy(false, string.Empty);
-                    ShowVerdict("找不到作用中的 Revit 專案，這次沒有產生圖說。", FailBrush);
-                    return;
                 }
-
-                var result = FireReviewDocumentModel.TryProduce(document, _scan, settings, mode, dryRun);
-
-                // The package now remembers its sheet and its legend views. Keeping that on the scan
-                // is what makes a second 產生圖說 update the same sheet instead of creating another
-                // one (spec 12.4「重跑不新增重複 Sheet」).
-                if (!dryRun && result.Package != null) _scan.Package = result.Package;
-
-                Apply(result);
-                SetBusy(false, string.Empty);
+                finally
+                {
+                    ReleaseBusy();
+                }
             });
         }
 
@@ -254,45 +271,58 @@ namespace BuildingRegulationReview.FireReview
             SetBusy(true, "正在試算排版…");
             Post(application =>
             {
-                var document = application.ActiveUIDocument?.Document;
-                if (document == null)
+                try
                 {
+                    var document = application.ActiveUIDocument?.Document;
+                    if (document == null)
+                    {
+                        SetBusy(false, string.Empty);
+                        ShowVerdict("找不到作用中的 Revit 專案，這次沒有產生圖說。", FailBrush);
+                        return;
+                    }
+
+                    var trial = FireReviewDocumentModel.TryProduce(document, _scan, settings, mode, dryRun: true);
+                    if (trial.Blocked != null || trial.Layout == null)
+                    {
+                        // Nothing to arrange: the trial says why, in its own words.
+                        Apply(trial);
+                        SetBusy(false, string.Empty);
+                        return;
+                    }
+
+                    var preview = new SheetLayoutPreviewWindow(
+                        trial.Layout,
+                        "防火檢討圖說排版預覽",
+                        "這是試算出來的排版，模型目前還沒有變更；按「確定」後才會依這個排版產生圖說。");
+
+                    // Owned by Revit's main window, not by this one. A modal dialog only disables its
+                    // owner, and the window that must not take input while the arrangement is being
+                    // confirmed is Revit's: what makes 「確認的是舊模型、做出來的是新模型」 impossible
+                    // (ARCHITECTURE §6.2.11) is that nothing can reach the model in between, and
+                    // owning only this tool window would leave Revit itself clickable behind it.
+                    new WindowInteropHelper(preview).Owner = application.MainWindowHandle;
+
+                    if (preview.ShowDialog() != true)
+                    {
+                        Apply(trial);
+                        SetBusy(false, "已取消排版，模型沒有變更。");
+                        return;
+                    }
+
+                    var result = FireReviewDocumentModel.TryProduce(
+                        document, _scan, settings, mode, dryRun: false, preview.Placements);
+
+                    // No dryRun test beside it, unlike RequestProduce: this run is the real one by
+                    // definition — the trial above was the preview, and the user accepted it.
+                    if (result.Package != null) _scan.Package = result.Package;
+
+                    Apply(result);
                     SetBusy(false, string.Empty);
-                    ShowVerdict("找不到作用中的 Revit 專案，這次沒有產生圖說。", FailBrush);
-                    return;
                 }
-
-                var trial = FireReviewDocumentModel.TryProduce(document, _scan, settings, mode, dryRun: true);
-                if (trial.Blocked != null || trial.Layout == null)
+                finally
                 {
-                    // Nothing to arrange: the trial says why, in its own words.
-                    Apply(trial);
-                    SetBusy(false, string.Empty);
-                    return;
+                    ReleaseBusy();
                 }
-
-                var preview = new SheetLayoutPreviewWindow(
-                    trial.Layout,
-                    "防火檢討圖說排版預覽",
-                    "這是試算出來的排版，模型目前還沒有變更；按「確定」後才會依這個排版產生圖說。")
-                {
-                    Owner = this
-                };
-
-                if (preview.ShowDialog() != true)
-                {
-                    Apply(trial);
-                    SetBusy(false, "已取消排版，模型沒有變更。");
-                    return;
-                }
-
-                var result = FireReviewDocumentModel.TryProduce(
-                    document, _scan, settings, mode, dryRun: false, preview.Placements);
-
-                if (result.Package != null) _scan.Package = result.Package;
-
-                Apply(result);
-                SetBusy(false, string.Empty);
             });
         }
 
@@ -394,6 +424,26 @@ namespace BuildingRegulationReview.FireReview
             _status.Text = status;
             _status.Foreground = MutedBrush;
             UpdateButtons();
+        }
+
+        /// <summary>
+        /// Clears 忙碌 for a request that ended without clearing it itself — an exception on its way
+        /// out of the handler, which <c>FireReviewDocumentCommand</c> reports in a dialog of its own.
+        /// </summary>
+        /// <remarks>
+        /// Every request sets 忙碌 before it posts and clears it on each of its own paths, so this
+        /// does nothing in the ordinary case. It exists for the paths nobody wrote: a model read that
+        /// throws (<see cref="FireReviewDocumentModel.ReadChoices"/> is not a Try- method) or the
+        /// modal preview failing to open. Without it the window would keep every button greyed out
+        /// with nothing left to re-enable them, and closing and reopening it would be the only way on.
+        /// </remarks>
+        private void ReleaseBusy()
+        {
+            if (!_busy) return;
+
+            // The reason is in the dialog the command is about to show; repeating a guess at it here
+            // would only risk contradicting it.
+            SetBusy(false, "這次的操作沒有完成。");
         }
 
         private void ShowVerdict(string text, Brush brush)

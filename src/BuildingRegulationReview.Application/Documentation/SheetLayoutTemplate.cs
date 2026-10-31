@@ -147,9 +147,11 @@ public sealed class SheetLayoutTemplate
     /// <remarks>
     /// Here rather than worked out again by the caller, because <see cref="SheetLayout"/> splits the
     /// content region by this very number: a legend sized against a column of its own invention is
-    /// the mismatch <see cref="LegendDrawing"/> exists to prevent (AGENT.md 原則 4). It is the widest
-    /// case — a sheet with no plan on it gives the legend the whole content region — so a legend held
-    /// to this always fits the column it is actually given.
+    /// the mismatch <see cref="LegendDrawing"/> exists to prevent (AGENT.md 原則 4). It is the
+    /// narrowest the legend's column ever gets — a sheet with no plan on it gives the legend the
+    /// whole content region instead — and that is exactly why it is the width to hold a legend to: a
+    /// legend that fits this fits the column it is actually given, whichever case the sheet turns
+    /// out to be.
     /// </remarks>
     public double SideColumnWidthMm
     {

@@ -49,14 +49,20 @@ namespace BuildingRegulationReview.Documentation
         private const double MinBoxPixels = 8;
 
         private static readonly Brush PaperBrush = Brushes.White;
+
+        // The paper's own greys stay here: they are this drawing's, and nothing else paints a
+        // reserved strip or a content outline.
         private static readonly Brush ReservedBrush = new SolidColorBrush(Color.FromRgb(0xE4, 0xE4, 0xE4));
         private static readonly Brush ContentOutlineBrush = new SolidColorBrush(Color.FromRgb(0xBB, 0xBB, 0xBB));
-        private static readonly Brush BlockingBrush = new SolidColorBrush(Color.FromRgb(0xC0, 0x39, 0x2B));
-        private static readonly Brush WarningBrush = new SolidColorBrush(Color.FromRgb(0xB8, 0x6E, 0x00));
-        private static readonly Brush PassBrush = new SolidColorBrush(Color.FromRgb(0x1E, 0x7B, 0x34));
-        private static readonly Brush MutedBrush = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66));
         private static readonly Brush BoxBorderBrush = Brushes.DimGray;
-        private static readonly Brush PanelBrush = new SolidColorBrush(Color.FromRgb(0xF7, 0xF7, 0xF7));
+
+        // An issue that blocks is the same red as 未符合 and a warning the same amber as 待確認: a
+        // user reads these beside the window that reported them (DESIGN.md §2.6, §4.1).
+        private static readonly Brush BlockingBrush = ReviewBrushes.Fail;
+        private static readonly Brush WarningBrush = ReviewBrushes.Pending;
+        private static readonly Brush PassBrush = ReviewBrushes.Pass;
+        private static readonly Brush MutedBrush = ReviewBrushes.Muted;
+        private static readonly Brush PanelBrush = ReviewBrushes.Panel;
 
         private readonly Canvas _canvas;
         private readonly StackPanel _issueList = new StackPanel();
