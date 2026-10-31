@@ -24,6 +24,15 @@ public enum ManagedOutputKind
     ReviewView,
 
     /// <summary>
+    /// The view the 防火檢討圖例 is drawn in (spec 12.2). There is one per package, like the
+    /// Drafting View, and it may be a Legend view or — when the project has none to duplicate — a
+    /// Drafting View (<see cref="Documentation.LegendHostKind"/>). The package records its
+    /// UniqueId in <c>LegendViewUniqueIds</c>; the mark is what tells the tool's own legend from a
+    /// view somebody else made, which is what an update has to know before it rewrites anything.
+    /// </summary>
+    Legend,
+
+    /// <summary>
     /// The elevation the 層間帶 of one curtain wall is drawn red in (帷幕牆規格 §7.1, CW-V). A 層間帶
     /// is a stretch of a façade, not a plan outline, so it needs a view looking at that façade; there
     /// is one per curtain wall, named by the wall's UniqueId in the key's subject.
@@ -141,6 +150,7 @@ public readonly struct ManagedOutputKey : IEquatable<ManagedOutputKey>
         ManagedOutputKind.DraftingView => "單線圖視圖",
         ManagedOutputKind.ColorFillScheme => "面積色彩配置",
         ManagedOutputKind.ReviewView => "防火檢討視圖",
+        ManagedOutputKind.Legend => "防火檢討圖例",
         ManagedOutputKind.CurtainWallElevation => "帷幕牆檢討立面",
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
@@ -151,6 +161,7 @@ public readonly struct ManagedOutputKey : IEquatable<ManagedOutputKey>
         ManagedOutputKind.DraftingView => false,
         ManagedOutputKind.ColorFillScheme => false,
         ManagedOutputKind.ReviewView => false,
+        ManagedOutputKind.Legend => false,
         ManagedOutputKind.CurtainWallElevation => true,
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
@@ -160,6 +171,7 @@ public readonly struct ManagedOutputKey : IEquatable<ManagedOutputKey>
         ManagedOutputKind.DraftingView => "draftingview",
         ManagedOutputKind.ColorFillScheme => "colorscheme",
         ManagedOutputKind.ReviewView => "reviewview",
+        ManagedOutputKind.Legend => "legend",
         ManagedOutputKind.CurtainWallElevation => "curtainwallelevation",
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
@@ -171,6 +183,7 @@ public readonly struct ManagedOutputKey : IEquatable<ManagedOutputKey>
             case "draftingview": kind = ManagedOutputKind.DraftingView; return true;
             case "colorscheme": kind = ManagedOutputKind.ColorFillScheme; return true;
             case "reviewview": kind = ManagedOutputKind.ReviewView; return true;
+            case "legend": kind = ManagedOutputKind.Legend; return true;
             case "curtainwallelevation": kind = ManagedOutputKind.CurtainWallElevation; return true;
             default: kind = default; return false;
         }

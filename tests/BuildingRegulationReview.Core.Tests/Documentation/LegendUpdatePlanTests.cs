@@ -1,0 +1,387 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using BuildingRegulationReview.Application.Documentation;
+using BuildingRegulationReview.Application.WriteBack;
+using BuildingRegulationReview.Domain.Regions;
+using Xunit;
+
+namespace BuildingRegulationReview.Core.Tests.Documentation;
+
+/// <summary>
+/// P4-T03「重跑更新既有內容，不重複建立」: what a second run does to the legend it made the first
+/// time. Found by UniqueId, never by name (spec 10.5 item 5 用唯一識別防止名稱變更造成失聯), and
+/// nothing outside the package's own list is ever touched.
+/// </summary>
+public sealed class LegendUpdatePlanTests
+{
+    private const string DefaultName = "面積配置_1F_防火檢討圖例";
+    private const string FirstId = "unique-id-1";
+    private const string SecondId = "unique-id-2";
+
+    private static readonly ZoneColor Red = ZoneColor.FromHex("#FF0000");
+    private static readonly ZoneColor Blue = ZoneColor.FromHex("#0000FF");
+
+    private static ReviewLegendModel Legend(ZoneColor? swatch = null) => new ReviewLegendModel(new[]
+    {
+        new LegendBlock(LegendBlockKind.ZoneAreaSummary, new[]
+        {
+            new LegendRow("甲區", "1,480.00 ㎡ ≦ 1,500.00 ㎡ — 符合（第 79 條）")
+        }),
+        new LegendBlock(LegendBlockKind.ColorKey, new[]
+        {
+            new LegendRow("未符合", "紅色填滿區域 2 處", swatch ?? Red)
+        })
+    });
+
+    private static LegendContent ContentOf(ReviewLegendModel legend) => LegendContent.From(legend);
+
+    private static ExistingLegendView Existing(
+        string uniqueId,
+        string name,
+        LegendContent? content = null,
+        LegendHostKind host = LegendHostKind.Legend,
+        string? otherSheetName = null) =>
+        new ExistingLegendView(uniqueId, name, content, host, otherSheetName);
+
+    [Fact]
+    public void A_package_with_no_legend_yet_creates_one_with_the_default_name()
+    {
+        var plan = LegendUpdatePlan.Build(Legend(), DefaultName);
+
+        var step = Assert.Single(plan.Steps);
+        Assert.Equal(LegendChange.Create, step.Change);
+        Assert.Equal(DefaultName, step.Name);
+        Assert.Equal(LegendHostKind.Legend, step.Host);
+        Assert.Null(step.UniqueId);
+        Assert.False(plan.IsEmpty);
+        Assert.True(plan.RequiresPackageUpdate);
+        Assert.Contains("建立圖例", plan.Summary);
+    }
+
+    [Fact]
+    public void The_creation_name_steps_aside_for_a_name_the_project_already_uses()
+    {
+        var plan = LegendUpdatePlan.Build(
+            Legend(),
+            DefaultName,
+            isNameTaken: name => string.Equals(name, DefaultName, StringComparison.Ordinal));
+
+        Assert.Equal(DefaultName + " (2)", Assert.Single(plan.Steps).Name);
+    }
+
+    [Fact]
+    public void A_legend_that_already_says_this_is_left_alone()
+    {
+        var legend = Legend();
+
+        var plan = LegendUpdatePlan.Build(
+            legend,
+            DefaultName,
+            new[] { FirstId },
+            new[] { Existing(FirstId, "使用者改過的名字", ContentOf(legend)) });
+
+        var step = Assert.Single(plan.Steps);
+        Assert.Equal(LegendChange.Unchanged, step.Change);
+        Assert.Equal(FirstId, step.UniqueId);
+        Assert.True(plan.IsEmpty);
+        Assert.False(plan.RequiresPackageUpdate);
+        Assert.Empty(plan.ManualActions);
+    }
+
+    [Fact]
+    public void A_legend_that_says_something_else_is_updated_and_keeps_the_name_the_user_gave_it()
+    {
+        var plan = LegendUpdatePlan.Build(
+            Legend(),
+            DefaultName,
+            new[] { FirstId },
+            new[] { Existing(FirstId, "使用者改過的名字", LegendContent.Of(new[] { "上一次的圖例" })) });
+
+        var step = Assert.Single(plan.Steps);
+        Assert.Equal(LegendChange.Update, step.Change);
+        Assert.Equal(FirstId, step.UniqueId);
+
+        // The name is read from what is there. Renaming it back would undo the user's own edit.
+        Assert.Equal("使用者改過的名字", step.Name);
+        Assert.False(plan.IsEmpty);
+
+        // Nothing is created or deleted, so the package's list of legends does not change.
+        Assert.False(plan.RequiresPackageUpdate);
+    }
+
+    [Fact]
+    public void A_recoloured_zone_is_an_update_even_when_every_line_is_identical()
+    {
+        var drawn = ContentOf(Legend(Blue));
+        var plan = LegendUpdatePlan.Build(
+            Legend(Red),
+            DefaultName,
+            new[] { FirstId },
+            new[] { Existing(FirstId, DefaultName, drawn) });
+
+        Assert.Equal(LegendChange.Update, Assert.Single(plan.Steps).Change);
+    }
+
+    [Fact]
+    public void Trailing_whitespace_and_blank_lines_are_not_a_change_worth_rewriting_for()
+    {
+        var legend = Legend();
+        var asRead = LegendContent.Of(
+            ContentOf(legend).Lines.SelectMany(line => new[] { "  " + line + "\t", string.Empty }),
+            ContentOf(legend).Swatches);
+
+        var plan = LegendUpdatePlan.Build(legend, DefaultName, new[] { FirstId }, new[] { Existing(FirstId, DefaultName, asRead) });
+
+        Assert.Equal(LegendChange.Unchanged, Assert.Single(plan.Steps).Change);
+    }
+
+    [Fact]
+    public void A_legend_the_adapter_could_not_read_is_rewritten_rather_than_compared_against_nothing()
+    {
+        var plan = LegendUpdatePlan.Build(
+            Legend(),
+            DefaultName,
+            new[] { FirstId },
+            new[] { Existing(FirstId, DefaultName) });
+
+        Assert.Equal(LegendChange.Update, Assert.Single(plan.Steps).Change);
+    }
+
+    [Fact]
+    public void One_package_prints_one_legend_so_a_spare_one_of_its_own_is_removed()
+    {
+        var legend = Legend();
+
+        var plan = LegendUpdatePlan.Build(
+            legend,
+            DefaultName,
+            new[] { FirstId, SecondId },
+            new[] { Existing(FirstId, "圖例", ContentOf(legend)), Existing(SecondId, "圖例 (2)", ContentOf(legend)) });
+
+        Assert.Equal(LegendChange.Unchanged, plan.Target!.Change);
+
+        var removal = Assert.Single(plan.Removals);
+        Assert.Equal(SecondId, removal.UniqueId);
+        Assert.Equal("圖例 (2)", removal.Name);
+        Assert.True(plan.RequiresPackageUpdate);
+        Assert.Contains("刪除多餘的圖例 1 個", plan.Summary);
+    }
+
+    [Fact]
+    public void A_spare_legend_already_on_another_sheet_is_reported_instead_of_deleted()
+    {
+        var legend = Legend();
+
+        var plan = LegendUpdatePlan.Build(
+            legend,
+            DefaultName,
+            new[] { FirstId, SecondId },
+            new[]
+            {
+                Existing(FirstId, "圖例", ContentOf(legend)),
+                Existing(SecondId, "圖例 (2)", ContentOf(legend), otherSheetName: "A-101 一樓平面")
+            });
+
+        Assert.Empty(plan.Removals);
+
+        var manual = Assert.Single(plan.ManualActions);
+        Assert.Equal(LegendTemplateChoice.Subject, manual.Subject);
+        Assert.Contains("圖例 (2)", manual.Reason);
+        Assert.Contains("A-101 一樓平面", manual.Reason);
+        Assert.Contains("視埠", manual.Reason);
+        Assert.Contains("需人工處理 1 項", plan.Summary);
+    }
+
+    [Fact]
+    public void A_view_the_package_does_not_remember_is_never_touched()
+    {
+        var legend = Legend();
+
+        var plan = LegendUpdatePlan.Build(
+            legend,
+            DefaultName,
+            Array.Empty<string>(),
+            new[] { Existing("somebody-elses-legend", "全棟材料圖例", ContentOf(legend)) });
+
+        var step = Assert.Single(plan.Steps);
+        Assert.Equal(LegendChange.Create, step.Change);
+        Assert.DoesNotContain(plan.Steps, s => string.Equals(s.UniqueId, "somebody-elses-legend", StringComparison.Ordinal));
+        Assert.Empty(plan.ForgottenUniqueIds);
+    }
+
+    [Fact]
+    public void A_remembered_legend_the_user_deleted_is_forgotten_and_made_again()
+    {
+        var plan = LegendUpdatePlan.Build(Legend(), DefaultName, new[] { FirstId });
+
+        Assert.Equal(LegendChange.Create, Assert.Single(plan.Steps).Change);
+        Assert.Equal(new[] { FirstId }, plan.ForgottenUniqueIds);
+        Assert.True(plan.RequiresPackageUpdate);
+        Assert.Empty(plan.ManualActions);
+        Assert.Contains("已不存在的圖例 1 個", plan.Summary);
+    }
+
+    [Fact]
+    public void The_order_the_package_remembers_decides_which_legend_is_the_one()
+    {
+        var legend = Legend();
+
+        var plan = LegendUpdatePlan.Build(
+            legend,
+            DefaultName,
+            new[] { FirstId, SecondId },
+            // The adapter happened to find them the other way round; the package's order decides.
+            new[] { Existing(SecondId, "後來的", ContentOf(legend)), Existing(FirstId, "本來的", ContentOf(legend)) });
+
+        Assert.Equal(FirstId, plan.Target!.UniqueId);
+        Assert.Equal(SecondId, Assert.Single(plan.Removals).UniqueId);
+    }
+
+    [Fact]
+    public void A_new_legend_goes_in_the_view_the_choice_picked()
+    {
+        var choice = LegendTemplateChoice.Decide(null, LegendHostAvailability.DraftingOnly);
+
+        var plan = LegendUpdatePlan.Build(Legend(), DefaultName, host: choice);
+
+        var step = Assert.Single(plan.Steps);
+        Assert.Equal(LegendChange.Create, step.Change);
+        Assert.Equal(LegendHostKind.DraftingView, step.Host);
+        Assert.Contains("繪圖視圖", step.Text);
+        Assert.False(plan.BlockedByHost);
+    }
+
+    [Fact]
+    public void With_nowhere_to_put_a_legend_nothing_is_planned_and_the_reason_is_not_said_twice()
+    {
+        var choice = LegendTemplateChoice.Decide(null, LegendHostAvailability.None);
+
+        var plan = LegendUpdatePlan.Build(Legend(), DefaultName, host: choice);
+
+        Assert.True(plan.BlockedByHost);
+        Assert.Empty(plan.Steps);
+        Assert.Null(plan.Target);
+
+        // The choice already carries the warning the user can act on; repeating it here would put
+        // the same sentence on the screen twice.
+        Assert.Empty(plan.ManualActions);
+        Assert.Single(choice.Warnings);
+        Assert.Contains("這次不建立圖例", plan.Summary);
+    }
+
+    [Fact]
+    public void An_existing_drafting_view_legend_is_kept_and_flagged_once_a_legend_view_becomes_possible()
+    {
+        var legend = Legend();
+        var choice = LegendTemplateChoice.Decide(null, LegendHostAvailability.WithLegend());
+
+        var plan = LegendUpdatePlan.Build(
+            legend,
+            DefaultName,
+            new[] { FirstId },
+            new[] { Existing(FirstId, "圖例（繪圖視圖）", ContentOf(legend), LegendHostKind.DraftingView) },
+            host: choice);
+
+        var step = Assert.Single(plan.Steps);
+        Assert.Equal(LegendChange.Unchanged, step.Change);
+        Assert.Equal(LegendHostKind.DraftingView, step.Host);
+
+        var manual = Assert.Single(plan.ManualActions);
+        Assert.Contains("是繪圖視圖", manual.Reason);
+        Assert.Contains("沿用", manual.Reason);
+        Assert.Contains("刪除", manual.Suggestion);
+    }
+
+    [Fact]
+    public void An_existing_legend_view_is_not_flagged_when_it_is_already_the_right_kind()
+    {
+        var legend = Legend();
+        var choice = LegendTemplateChoice.Decide(null, LegendHostAvailability.WithLegend());
+
+        var plan = LegendUpdatePlan.Build(
+            legend,
+            DefaultName,
+            new[] { FirstId },
+            new[] { Existing(FirstId, "圖例", ContentOf(legend)) },
+            host: choice);
+
+        Assert.Empty(plan.ManualActions);
+    }
+
+    [Fact]
+    public void The_same_view_read_twice_is_one_view()
+    {
+        var legend = Legend();
+
+        var plan = LegendUpdatePlan.Build(
+            legend,
+            DefaultName,
+            new[] { FirstId, FirstId },
+            new[] { Existing(FirstId, "圖例", ContentOf(legend)), Existing(FirstId, "圖例", ContentOf(legend)) });
+
+        Assert.Single(plan.Steps);
+        Assert.Empty(plan.Removals);
+    }
+
+    [Fact]
+    public void A_legend_needs_a_name_to_be_created_with()
+    {
+        Assert.Throws<ArgumentException>(() => LegendUpdatePlan.Build(Legend(), "   "));
+        Assert.Throws<ArgumentNullException>(() => LegendUpdatePlan.Build(null!, DefaultName));
+    }
+
+    [Fact]
+    public void A_step_about_an_existing_view_has_to_say_which_one()
+    {
+        Assert.Throws<ArgumentException>(() =>
+            new LegendUpdateStep(LegendChange.Update, DefaultName, LegendHostKind.Legend));
+        Assert.Throws<ArgumentException>(() =>
+            new LegendUpdateStep(LegendChange.Remove, DefaultName, LegendHostKind.Legend, "  "));
+        Assert.Throws<ArgumentException>(() =>
+            new LegendUpdateStep(LegendChange.Create, DefaultName, LegendHostKind.Legend, FirstId));
+    }
+
+    [Fact]
+    public void An_existing_legend_is_identified_by_a_unique_id_and_a_name()
+    {
+        Assert.Throws<ArgumentException>(() => new ExistingLegendView(" ", DefaultName));
+        Assert.Throws<ArgumentException>(() => new ExistingLegendView(FirstId, " "));
+        Assert.Equal(LegendContent.Empty, new ExistingLegendView(FirstId, DefaultName).Content);
+    }
+
+    [Fact]
+    public void The_content_compared_is_everything_the_legend_prints_including_the_empty_notices()
+    {
+        var content = ContentOf(Legend());
+
+        // All four blocks are always printed (spec 12.2); the two with no rows print their notice,
+        // and a legend that lost it would read as a block nobody looked at.
+        Assert.Contains("構件類型與防火時效對照", content.Lines);
+        Assert.Contains("本工作包沒有構件防火時效檢討結果。", content.Lines);
+        Assert.Contains("沒有檢討紀錄。", content.Lines);
+        Assert.Equal(Red, Assert.Single(content.Swatches));
+    }
+
+    [Fact]
+    public void An_unreadable_legend_is_never_mistaken_for_one_that_says_the_right_thing()
+    {
+        Assert.False(LegendContent.Empty.SameAs(ContentOf(Legend())));
+        Assert.False(ContentOf(Legend()).SameAs(null));
+        Assert.True(LegendContent.Empty.SameAs(LegendContent.Of(new[] { "  ", string.Empty })));
+        Assert.True(LegendContent.Empty.IsEmpty);
+    }
+
+    [Fact]
+    public void A_legend_is_one_of_the_outputs_the_tool_owns()
+    {
+        var key = new ManagedOutputKey(Guid.Parse("11111111-2222-3333-4444-555555555555"), ManagedOutputKind.Legend);
+
+        Assert.True(ManagedOutputKey.TryParse(key.ToToken(), out var parsed));
+        Assert.Equal(ManagedOutputKind.Legend, parsed.Kind);
+        Assert.Equal("防火檢討圖例", ManagedOutputKey.Describe(ManagedOutputKind.Legend));
+
+        // One legend per package, so the key carries no subject.
+        Assert.False(ManagedOutputKey.HasSubject(ManagedOutputKind.Legend));
+    }
+}

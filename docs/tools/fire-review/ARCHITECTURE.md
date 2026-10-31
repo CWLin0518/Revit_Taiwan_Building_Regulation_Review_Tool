@@ -69,6 +69,9 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `ReviewSummary`、`ReviewSummarySection` | `ReviewSummary.cs` | SPEC §12.1 的區劃檢討摘要：由 `ReviewTable` 建出每個檢討項目的摘要列、總狀態、統計與圖紙註記（規則版本、檢討時間、過期、推定符號） |
 | `ReviewLegendModel`、`LegendBlock`、`LegendRow` | `ReviewLegendModel.cs` | SPEC §12.2 的四區圖例；`SlotRequest` 估算所需紙張大小餵給排版 |
 | `ReviewLegend` | `ReviewLegend.cs` | 把摘要、檢討表的 Type 彙總、`ReviewMarkupPlan` 畫出來的紅色標示與區劃底色、規則版本／時間／執行狀態填進四個圖例區（P4-T03） |
+| `LegendTemplateChoice`、`LegendHostKind`、`LegendTemplateOption`、`LegendHostAvailability` | `LegendTemplateChoice.cs` | 圖例要放在哪種視圖（圖例視圖／退用繪圖視圖）、要套哪個 View Template，以及每一種 fallback 的明確警告（P4-T03） |
+| `LegendContent` | `LegendContent.cs` | 一份圖例「說了什麼」：印出的行＋色塊，兩邊同樣正規化，供重跑比對 |
+| `LegendUpdatePlan`、`LegendUpdateStep`、`ExistingLegendView` | `LegendUpdatePlan.cs` | 重跑時的 Create／Update／Unchanged／Remove 步驟、需人工處理項與「工作包記得但已不存在」的 UniqueId（P4-T03） |
 | `ReviewMarkupColors` | `../Reviews/ReviewMarkupColors.cs` | 檢討視圖唯一會自己上的顏色（未符合＝`#FF0000`）；Revit 標示器與圖例共用同一個值 |
 | `ReviewRunStateText` | `../Reviews/ReviewReadableText.cs` | 執行狀態的中文（執行中／已完成／已取消／執行失敗），SPEC §12.2 要印在圖上 |
 | `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴 |
@@ -170,16 +173,51 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 - **過期與推定符號兩句話用摘要自己的字**（`ReviewSummary.StalenessNote`、`InferredComparatorsNote`，
   由 `Notes` 組起來）。圖例與摘要下方的註記若各寫一句，同一張圖紙會出現兩種說法。
 
+#### 6.2.2 圖例的樣板 fallback 與重跑更新（P4-T03）
+
+- **指名的樣板找不到就退用預設，但一定要說**（`DocumentationSettings.LegendTemplateName` 的 XML doc
+  早就寫了這條）。沒指名樣板不是警告（那正是設定留空的意思）；指名而專案裡沒有、或名稱只差大小寫、
+  或那個樣板屬於另一種視圖，都各有一句話說明發生什麼事，並附上「專案目前有哪些樣板」讓使用者能改。
+  只差大小寫的情形**仍然套用**並標註（看得見的提醒不是悄悄替換）；有數個只差大小寫的同名樣板則不猜。
+- **樣板帶著它屬於哪種視圖**（`LegendTemplateOption.Host`）。Revit 的 View Template 綁定視圖類型，
+  圖例視圖樣板套不到繪圖視圖上；少了這個資訊，退用繪圖視圖的專案會「看起來找到了樣板」，
+  然後在真的要套上去的那一刻失敗——那是警告已經來不及的地方。
+- **專案裡一個圖例視圖都沒有時退用繪圖視圖，並明確警告**（使用者 2026-10-31 決定）。
+  Revit API 無法從零建立 Legend 視圖，只能複製既有的，所以這是真實情境。退用繪圖視圖的代價是
+  那張圖例不能跨圖紙重複使用（本工具一個工作包一張圖紙，目前用不到），換來的是圖說內容完整。
+  連繪圖視圖類型都沒有時回報無法建立，與 `RevitDraftingViewWriter` 對單線圖的處置一致。
+- **既有的退用結果是黏著的**：之後專案多了圖例視圖，也沿用既有的繪圖視圖、只標註一句，不改建。
+  改建會把使用者已經排好的視埠一起丟掉。
+- **重跑比對的是「圖例說了什麼」，不是版本號**（`LegendContent`：印出的行＋色塊）。
+  色塊要比，因為顏色就是內容：區劃在編輯器裡改了顏色，每一行字都還一樣（紅色的列只有色塊帶顏色），
+  而還在解釋上週顏色的圖例比沒有圖例更糟。兩邊都 trim、都丟掉空行，否則每次重跑都在改寫同一份內容。
+  Adapter 讀不到內容時回 `LegendContent.Empty`，那永遠不等於要印的內容，所以改寫而不是假設它一樣。
+- **一律靠 UniqueId 找既有圖例，不靠名稱，也不改名**（SPEC §10.5 第 5 項）。使用者改過名的圖例還是
+  這個工作包的圖例，`ReviewOutputNaming.Legend` 只在建立那一刻用得到。
+- **只動工作包自己記得的圖例**（`ReviewPackage.LegendViewUniqueIds`，依記錄順序，第一個還在的就是這次要更新
+  的那一個）。不在清單裡的圖例是別人做的，不碰。多餘的自己的圖例會刪掉（取消的執行、手動複製都會留下），
+  但**已經放在別的圖紙上就改回報**——刪視圖會連那張圖紙上的視埠一起刪掉，與 `ColorSchemePlan`
+  不刪「使用中」色彩項目同一個理由。
+- **工作包記得但已不存在的 UniqueId 列成 `ForgottenUniqueIds`，不當成警告**：使用者刪掉視圖是正常的，
+  重建就好；列出來是為了讓工作包停止記著死掉的 id。
+- **圖例的受管理標記用 `ManagedOutputKey` 的新種類 `Legend`**（不是放寬 `ManagedElementKey`）。
+  `ManagedOutputKey` 本來就是「一個工作包一份的容器」用的鍵，不要求 Zone ID，圖例正好是這種東西；
+  一個工作包一份，所以 `HasSubject` 為 false。既有 token 的格式不變，新增種類是純增加。
+
 ### 6.3 待定
 
 - 摘要列的理由長度上限：目前不截斷，整句 `說明` 都進 `ReviewSummaryRow.Reason`（第79條之4 外牆那幾
   句有數百字）。斷行與截斷屬版面問題，P4-T04 做預覽與排版時一併決定，不在這裡先挑一個數字。
 - `ReviewSummary` 還沒有圖說專屬的 MCP 工具可讓代理讀到（原則 1）。`fire_review_get_results` 的
   每一列已補 `comparator`，但整份摘要（含註記、總狀態）要等 P4-T05 的 `fire_review_document_*`。
-- Legend／Sheet 的受管理標記：`ManagedElementKey` 要求 Zone ID，圖紙與圖例是整個套件一份，
-  P4-T04 要決定是放寬該鍵還是另立一組鍵。
+- Sheet 的受管理標記：圖例已定案用 `ManagedOutputKey` 的 `Legend` 種類（§6.2.2），圖紙照同一條路
+  走（再加一個種類）或由 `ReviewPackage.SheetUniqueId` 單獨認，P4-T04 決定。
 - `ReviewPackage` 目前只有 `LegendViewUniqueIds`、`SheetUniqueId` 欄位，還沒有對應的
-  `WithLegendViews`／`WithSheet`，P4-T04 補。
+  `WithLegendViews`／`WithSheet`，P4-T04 補（`LegendUpdatePlan.RequiresPackageUpdate`
+  已經在回報「這次要不要寫回工作包」）。
+- 圖例的既有內容要由 Adapter 怎麼讀回來（`LegendContent.Of` 的那幾行字與色塊從哪些 Revit 元素來）
+  屬 Revit 端，P4-T04 定。兩邊對不起來的後果只是每次重跑都改寫一次（冪等，不會壞圖），
+  但那也等於 Unchanged 永遠不出現，屆時要實測確認。
 - 圖說的 MCP 工具（原則 1）在 P4-T05 一併設計：`fire_review_document_*`。
 - 排版預覽視窗要把 `Article164LayoutPreviewWindow` 抽成共用（DESIGN.md §4.1 已標註），P4-T04 處理。
 

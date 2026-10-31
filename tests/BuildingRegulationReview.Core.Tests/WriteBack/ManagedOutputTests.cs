@@ -21,6 +21,7 @@ public class ManagedOutputTests
     [InlineData(ManagedOutputKind.DraftingView)]
     [InlineData(ManagedOutputKind.ColorFillScheme)]
     [InlineData(ManagedOutputKind.ReviewView)]
+    [InlineData(ManagedOutputKind.Legend)]
     public void ATokenSurvivesTheRoundTrip(ManagedOutputKind kind)
     {
         var key = new ManagedOutputKey(PackageId, kind);
@@ -158,6 +159,7 @@ public class ManagedOutputTests
     [InlineData(ManagedOutputKind.DraftingView, "單線圖視圖")]
     [InlineData(ManagedOutputKind.ColorFillScheme, "面積色彩配置")]
     [InlineData(ManagedOutputKind.ReviewView, "防火檢討視圖")]
+    [InlineData(ManagedOutputKind.Legend, "防火檢討圖例")]
     [InlineData(ManagedOutputKind.CurtainWallElevation, "帷幕牆檢討立面")]
     public void EachKindHasANameTheUserWouldRecognise(ManagedOutputKind kind, string expected)
     {
