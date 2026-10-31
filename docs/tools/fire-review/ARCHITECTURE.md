@@ -54,7 +54,8 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 
 規格見 [SPEC.md](SPEC.md) §12。資料模型全部放在 `Application/Documentation`，不參考 Revit API 與 WPF：
 版面要在建立任何視圖之前就能預覽與做碰撞檢查（SPEC §12.3），所以排版與碰撞必須在沒有開 Revit
-的情況下也能算、也能測。
+的情況下也能算、也能測。真的動到 Revit 文件的只有 `Revit/Documentation` 下的兩個 Adapter 類別
+（`RevitSheetWriter`、`RevitTitleBlockCatalog`，§6.2.5），它們只負責讀回實況與把計畫執行出來。
 
 ### 6.1 類別
 
@@ -74,9 +75,16 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `LegendUpdatePlan`、`LegendUpdateStep`、`ExistingLegendView` | `LegendUpdatePlan.cs` | 重跑時的 Create／Update／Unchanged／Remove 步驟、需人工處理項與「工作包記得但已不存在」的 UniqueId（P4-T03） |
 | `SheetTitleBlockChoice`、`SheetTitleBlockResolution`、`SheetTitleBlockOption` | `SheetTitleBlockChoice.cs` | 圖紙要用哪一個圖框（設定指定／由專案決定／專案沒有圖框），以及每一種 fallback 的明確警告（P4-T04） |
 | `SheetAssemblyPlan`、`SheetChange`、`SheetStep`、`ViewportStep`、`ExistingSheet`、`ExistingViewport` | `SheetAssemblyPlan.cs` | 重跑時圖紙本身（Create／Update／不變）與每個視埠（Create／Update／不變／刪除）的步驟、需人工處理項、`ForgottenSheetUniqueId`、`BlockedByLayout`，以及帶著「別人的視埠擋到路」的 `Layout`（P4-T04） |
+| `ViewportPlacementSignature` | `ViewportPlacementSignature.cs` | 視埠位置記錄的格式與解析（`BCRVP/1/<slotKey>/<x>/<y>`，數字用 invariant）、`IsManualPosition`（記錄與現況對不上、或沒有記錄／讀不懂＝人工位置）（P4-T04） |
+| `SheetAssemblyResult`、`SheetAssemblyResultItem`、`SheetAssemblyResult.Builder` | `SheetAssemblyResult.cs` | 圖說組裝的結果：四種結局（`Complete`／`Preview`／`RolledBack`／`Stopped`）、每個步驟成功與否、註記與需人工處理項、`Remember(package)` 回寫 `SheetUniqueId`（P4-T04） |
+| `RevitTitleBlockCatalog` | `Revit/Documentation/RevitTitleBlockCatalog.cs` | 列出圖框（「家族名 : 類型名」）、包 `SheetTitleBlockChoice.Decide`、取 `FamilySymbol`、讀既有圖紙的圖框名、從 `SHEET_WIDTH`／`SHEET_HEIGHT` 量紙張並交給 `WithMeasuredPaper`（P4-T04） |
+| `RevitSheetWriter`、`SheetReadback` | `Revit/Documentation/RevitSheetWriter.cs` | Revit 端唯一會動到圖紙與視埠的地方：`Read`（既有圖紙、`ExistingSheet`、人工位置三樣一起讀）、`Inspect`（只有 Revit 知道的不可放置／已在其他圖紙）、`Assemble`（`TransactionGroup` 下建立／更新圖紙與視埠，`dryRun` 整組 `RollBack`）（P4-T04） |
 | `ReviewMarkupColors` | `../Reviews/ReviewMarkupColors.cs` | 檢討視圖唯一會自己上的顏色（未符合＝`#FF0000`）；Revit 標示器與圖例共用同一個值 |
 | `ReviewRunStateText` | `../Reviews/ReviewReadableText.cs` | 執行狀態的中文（執行中／已完成／已取消／執行失敗），SPEC §12.2 要印在圖上 |
 | `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴 |
+
+檔案欄的相對路徑以 `src/BuildingRegulationReview.Application/Documentation/` 為基準；標 `Revit/` 開頭的兩個
+類別在 Revit Adapter 專案（`src/BuildingRegulationReview.Revit/Documentation/`），是這一節唯一參考 Revit API 的程式。
 
 名稱沿用 `Application/WriteBack/ReviewOutputNaming`（新增 `Sheet`、`Legend`、`SheetNumber`）。
 
@@ -271,6 +279,8 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   （SPEC §12.3「若人工移動過 Viewport，更新時應保留位置，除非選擇『重新排版』」），所以這裡只比
   「該在哪」與「現在在哪」：保留下來的人工位置自然比成**不變**，不需要再判斷一次。再判斷一次就是
   第二種意見，而兩種意見不一致時使用者的位置會被改掉。
+  「哪些是人工位置」由 Adapter 比對視埠上的位置記錄算出後傳進 `Arrange`（§6.2.5），那是整條流程裡
+  唯一判斷這件事的地方，所以這裡只需要相信 `manualRegions` 已經是對的。
 - **只比中心點，不比框的大小**。視埠的框來自視圖的比例與裁剪，不是這一層設的；工具設的只有中心點
   （`ViewportSlot.CenterXMm`／`CenterYMm`）。比大小會讓每次重跑都在「更新」一個其實沒變的視埠。
   容差用 `SheetRegion.TouchToleranceMm`。
@@ -298,20 +308,73 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 - **`SheetChange` 自己一個 enum**。`LegendChange`／`ColorSchemeChange`／`ApplyChangeKind` 已經是
   「一個計畫一個 change enum＋自己的 `ChangeText`」的慣例；四個相同的字不值得把三個計畫的詞彙綁在一起。
 
+#### 6.2.5 Revit 端的圖紙組裝與視埠位置記錄（P4-T04）
+
+`RevitSheetWriter` 是 Phase 4 第一段真的會動到 Revit 文件的程式；`RevitTitleBlockCatalog` 負責圖框與
+量紙張。兩者都只做「讀回實況、把計畫執行出來」，判定與排版仍然全部在 Application 層（AGENT.md §3）。
+
+- **誰是人工位置靠「位置記錄」判斷，不靠啟發式猜**（解掉 §6.3 原本標「待實測」的 `manualRegions`
+  問題，2026-10-31 定案）。工具建立或移動視埠時，把 `slot key` 與**中心點 mm** 寫進受管理標記的
+  signature 欄（`ViewportPlacementSignature`，格式 `BCRVP/1/<slotKey>/<x>/<y>`，數字用 invariant
+  格式，換成逗號小數點的機器也讀得回來）。重跑時比對「上次工具放在哪」與「現在在哪」：對得上＝這是
+  工具自己放的，交給自動排版重新安排；對不上＝使用者在 Revit 裡拖過，當人工位置傳進
+  `SheetLayout.Arrange`。§6.3 原本擔心的「把每一個既有視埠都當人工位置，自動排版從第二次起就永遠
+  不會重排」因此不會發生，而 SPEC §12.3 的「保留人工位置」也不必靠猜。容差用
+  `SheetRegion.TouchToleranceMm`（剛好 0.5 mm 不算移動）。
+- **沒有位置記錄、或記錄讀不懂的，一律算人工位置**。兩種錯法的代價不對等：把工具自己放的視埠誤當
+  人工位置，代價是它不會被自動重排，出路是「重新排版」，而且 Adapter 會明講（note）；把使用者排好的
+  視埠誤當工具放的，代價是把人家排好的版面搬走，那是會弄丟工作的那一種。讀不懂也走同一條路——
+  前綴或版本不符、欄位數不對、數字是 `NaN`／`Infinity` 都不得被半讀懂成一個座標。
+- **`Unchanged` 的視埠刻意不改寫位置記錄**。那個位置可能正是使用者選的、被排版保留下來的；
+  改寫記錄就等於把「使用者動過」這件事的唯一證據抹掉，下一次重跑它就會被自動排版搬走。
+- **只量紙張，不量標題欄**。圖框裡的標題欄是固定物理寬度（A1 與 A0 上的字一樣大），而
+  **Revit API 量不出圖框內哪一塊是標題欄**，只量得到紙張尺寸（`BuiltInParameter.SHEET_WIDTH`／
+  `SHEET_HEIGHT`，feet→mm）。所以 `SheetLayoutTemplate.WithMeasuredPaper` 換紙張時把保留區
+  **依原本貼齊的邊重新貼齊**、寬度照設定不縮放：跨滿整個方向的繼續跨滿、貼遠端邊的繼續貼遠端邊、
+  兩者都不是（紙中央）的留在原位。`WithPaper` 與 `WithReserved` 不分開呼叫——分開會漏掉保留區，
+  把內容排到圖框上（§6.2.3 已記下這個陷阱，這裡用一個方法把它關掉）。量不到紙張、或紙張小到扣掉
+  留白就排不下時沿用設定的尺寸並回報需人工處理，不自己改小。
+- **圖例視圖不報「已在其他圖紙」**。Revit 的圖例視圖可以同時放在多張圖紙上，平面與繪圖視圖不行；
+  所以 `Inspect` 的 `ViewAlreadyPlaced` 跳過 `ViewType.Legend`。其餘一律問
+  `Viewport.CanAddViewToSheet`（Revit 自己的規則才是對的，不自己列舉），並排除「已經在自己這張圖紙上」
+  的情形。這兩種問題只有 Revit 知道，算完經 `SheetLayout.WithReportedIssues` 併回計畫，
+  預覽與實際建立讀的是同一份問題清單（§6.2.4）。
+- **`dryRun` 連那張圖紙都不留**。`Assemble` 自己開一個 `TransactionGroup`，底下兩個 `Transaction`
+  （建立／更新圖紙、排列視埠）；`dryRun` 結束時 `group.RollBack()`，專案裡不會留下圖紙、視埠或標記。
+  不用 `Assimilate` 之後再刪：刪得乾不乾淨要靠程式記得每一樣東西，而 `RollBack` 是 Revit 自己保證的。
+  結果型別因此有 `Preview`，而且 **preview 不把 sheet id 帶出去、也不改寫工作包**——被復原的圖紙
+  id 寫進工作包，下一次重跑就會去找一張不存在的圖紙。
+- **`Stopped` 與 `RolledBack` 分開**。`RolledBack` 是「做了又復原」（例外、或使用者取消），
+  `Stopped` 是「從未開始」（例如 `BlockedByLayout`，排版有阻擋問題時連第一個 Transaction 都不開）。
+  對一次從未動過模型的執行說「已全部復原」，會讓使用者去模型裡找根本不存在的變更。
+- **單位只在這一層換 mm；中心點一律用 `GetBoxCenter()`**。Revit 圖紙座標是 feet，換算集中在
+  `RevitSheetWriter`（AGENT.md §3）。視埠的框用 `GetBoxOutline()` 取大小，但位置比對一律對著
+  `GetBoxCenter()`：工具設的就是中心點（`SetBoxCenter`）、計畫也只比中心點（§6.2.4），比對必須
+  對著 Revit 回報的同一個數字，否則框的大小一變（視圖比例、裁剪）就會比出一堆假的「更新」。
+- **視埠的刪除在刪掉的那一刻再確認一次標記**。`Remove` 步驟是計畫算出來的，但從讀回到執行之間
+  使用者可能動過；標記不在了就改回報需人工處理，不刪。只刪自己的視埠這條在 §6.2.4 是計畫層的規則，
+  在這裡是執行層的最後一道關。
+
 ### 6.3 待定
 
 - 摘要列的理由長度上限：目前不截斷，整句 `說明` 都進 `ReviewSummaryRow.Reason`（第79條之4 外牆那幾
-  句有數百字）。斷行與截斷屬版面問題，P4-T04 做預覽與排版時一併決定，不在這裡先挑一個數字。
+  句有數百字）。斷行與截斷屬版面問題，P4-T04 做完圖紙組裝仍未決定（排版只決定視埠的位置與大小，
+  不決定一行字怎麼斷），移到 P4-T05 做預覽視窗時一併決定，不在這裡先挑一個數字。
 - `ReviewSummary` 還沒有圖說專屬的 MCP 工具可讓代理讀到（原則 1）。`fire_review_get_results` 的
   每一列已補 `comparator`，但整份摘要（含註記、總狀態）要等 P4-T05 的 `fire_review_document_*`。
-- Revit 端的圖紙組裝（`RevitSheetWriter`：建立／更新圖紙與視埠、量紙張尺寸與圖框保留區成對交給
-  `SheetLayoutTemplate.WithPaper`／`WithReserved`、讀回既有視埠的位置餵給 `SheetLayout.Arrange` 的
-  `manualRegions`、把受管理標記寫上圖紙）尚未實作，是 P4-T04 的下一步。
-  讀回位置時要注意：Adapter 若把**每一個**既有視埠的框都當成人工位置傳進 `Arrange`，自動排版從第二次
-  起就完全不會重新安排（SPEC §12.3 的「保留位置」會變成「永遠保留第一次的位置」）；要實測決定傳哪些。
+- Revit 端的圖紙組裝（`RevitSheetWriter`、`RevitTitleBlockCatalog`）**已實作**（2026-10-31，見
+  §6.2.5）：建立／更新圖紙與視埠、量紙張尺寸後經 `SheetLayoutTemplate.WithMeasuredPaper` 一次帶上
+  保留區、讀回既有視埠餵給 `SheetLayout.Arrange` 的 `manualRegions`、把受管理標記寫上圖紙與視埠。
+  原本待實測的「`manualRegions` 要傳哪些」**已定案**（2026-10-31）：靠視埠上的位置記錄
+  （`ViewportPlacementSignature`）比對上次工具放在哪與現在在哪，對不上的才是人工位置；沒有記錄或
+  記錄讀不懂的一律算人工位置。所以不會出現「永遠保留第一次的位置」。
+  **仍待實機驗證**：這段程式目前沒有任何呼叫端（面板項目與 use case 屬 P4-T05），
+  `RevitSheetWriter`／`RevitTitleBlockCatalog` 是 `internal` 且無人使用，等於一行都還沒被執行過；
+  驗證項已登記 V-38（[checklist](../../verification/checklist.md) §3.1）。
 - 圖例的既有內容要由 Adapter 怎麼讀回來（`LegendContent.Of` 的那幾行字與色塊從哪些 Revit 元素來）
-  屬 Revit 端，P4-T04 定。兩邊對不起來的後果只是每次重跑都改寫一次（冪等，不會壞圖），
+  屬 Revit 端，P4-T04 未做（這一輪只做圖紙與視埠，圖例視圖本身的建立與讀回留到 P4-T05）。
+  兩邊對不起來的後果只是每次重跑都改寫一次（冪等，不會壞圖），
   但那也等於 Unchanged 永遠不出現，屆時要實測確認。
 - 圖說的 MCP 工具（原則 1）在 P4-T05 一併設計：`fire_review_document_*`。
-- 排版預覽視窗要把 `Article164LayoutPreviewWindow` 抽成共用（DESIGN.md §4.1 已標註），P4-T04 處理。
+- 排版預覽視窗要把 `Article164LayoutPreviewWindow` 抽成共用（DESIGN.md §4.1 已標註），P4-T04 未做，移到 P4-T05。
 
