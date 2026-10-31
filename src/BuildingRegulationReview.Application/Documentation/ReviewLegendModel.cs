@@ -211,29 +211,132 @@ public sealed class ReviewLegendModel
     /// <param name="isOptional">Whether the sheet is still worth issuing without it.</param>
     public SheetSlotRequest SlotRequest(string key, double textHeightMm, bool isOptional = false)
     {
+        var drawing = Draw(textHeightMm);
+        return new SheetSlotRequest(key, SheetSlotKind.Legend, LegendLabel, drawing.WidthMm, drawing.HeightMm, isOptional);
+    }
+
+    /// <summary>
+    /// The legend laid out on paper, line by line, at the given text height — both the size
+    /// <see cref="SlotRequest"/> reserves and the geometry the adapter draws
+    /// (<see cref="LegendDrawing"/>).
+    /// </summary>
+    /// <param name="textHeightMm">The printed text height — <c>DocumentationSettings.TextHeightMm</c>.</param>
+    /// <remarks>
+    /// A line here is one <em>printed</em> line, so a row whose text carries an embedded newline
+    /// becomes as many lines as it prints. That is the unit <see cref="LegendContent"/> compares
+    /// (ARCHITECTURE §6.2.2), and it is also the unit the paper has to be reserved in: a manual
+    /// override reason is typed into a multi-line box (<c>FireReviewOverrideDialog</c>), and a legend
+    /// sized for one line would print three and overflow its viewport with nothing to report it.
+    /// </remarks>
+    public LegendDrawing Draw(double textHeightMm)
+    {
         if (textHeightMm <= 0 || double.IsNaN(textHeightMm) || double.IsInfinity(textHeightMm))
             throw new ArgumentOutOfRangeException(nameof(textHeightMm), "A text height must be a positive, finite number.");
 
         var padding = textHeightMm * PaddingFactor;
         var lineHeight = textHeightMm * LineHeightFactor;
-        var swatchColumn = Blocks.Any(block => block.HasSwatches)
-            ? (textHeightMm * SwatchFactor) + padding
-            : 0;
+        var swatchWidth = textHeightMm * SwatchFactor;
 
-        var widest = Blocks
-            .SelectMany(block => block.Lines.Concat(new[] { block.Title }))
-            .Select(EmWidth)
+        // The column is only reserved when something in the legend has a colour: a legend of nothing
+        // but text starts its lines at the padding, not at an empty gutter.
+        var swatchColumn = Blocks.Any(block => block.HasSwatches) ? swatchWidth + padding : 0;
+
+        // Laid out once, then measured and placed from the same list, so the size and the geometry
+        // cannot be derived from two different readings of the same blocks.
+        var blockLines = Blocks.Select(Lay).ToList();
+
+        var widest = blockLines
+            .SelectMany(lines => lines)
+            .Select(line => EmWidth(line.Text))
             .DefaultIfEmpty(0)
             .Max();
 
-        var lines = Blocks.Sum(block => 1 + Math.Max(1, block.Rows.Count));
+        var lineCount = blockLines.Sum(lines => lines.Count);
         var gaps = (Blocks.Count - 1) * textHeightMm * BlockGapFactor;
 
-        var width = (padding * 2) + swatchColumn + (widest * textHeightMm);
-        var height = (padding * 2) + (lines * lineHeight) + gaps;
+        var textWidth = widest * textHeightMm;
+        var width = (padding * 2) + swatchColumn + textWidth;
+        var height = (padding * 2) + (lineCount * lineHeight) + gaps;
 
-        return new SheetSlotRequest(key, SheetSlotKind.Legend, LegendLabel, width, height, isOptional);
+        var textLeft = padding + swatchColumn;
+
+        // Y points up (SheetRegion), so the first line is laid out from the top down and every
+        // placement is measured from the legend's own bottom-left corner.
+        var top = height - padding;
+        var placed = new List<LegendLinePlacement>();
+
+        for (var index = 0; index < blockLines.Count; index++)
+        {
+            foreach (var line in blockLines[index])
+            {
+                var bottom = top - lineHeight;
+
+                // A bar as tall as the text, not a square of side SwatchFactor × text height: that
+                // factor is the width the column reserves, and a square that wide (2.2×) would stand
+                // taller than the line it belongs to (1.6×) and cover the rows above and below it.
+                var swatch = line.Color.HasValue
+                    ? new SheetRegion(padding, bottom + ((lineHeight - textHeightMm) / 2), swatchWidth, textHeightMm)
+                    : (SheetRegion?)null;
+
+                placed.Add(new LegendLinePlacement(
+                    line.Text,
+                    line.IsTitle,
+                    new SheetRegion(textLeft, bottom, textWidth, lineHeight),
+                    swatch,
+                    line.Color));
+
+                top = bottom;
+            }
+
+            if (index < blockLines.Count - 1) top -= textHeightMm * BlockGapFactor;
+        }
+
+        return new LegendDrawing(width, height, textHeightMm, placed);
     }
+
+    /// <summary>
+    /// One block's printed lines: its title, then its rows broken at their own newlines — or its
+    /// <see cref="LegendBlock.EmptyText"/> when it has no rows, because the notice is content and a
+    /// block that lost it would read as a block nobody looked at.
+    /// </summary>
+    /// <remarks>
+    /// A row's colour goes on the first of its lines: the swatch belongs to the row, and repeating it
+    /// down a wrapped reason would claim several results where there is one. A row that prints
+    /// nothing at all still contributes one (empty) line, so its swatch is not silently dropped —
+    /// <see cref="LegendContent"/> drops the blank line from both sides and keeps the swatch on both.
+    /// </remarks>
+    private static List<(string Text, bool IsTitle, ZoneColor? Color)> Lay(LegendBlock block)
+    {
+        var lines = new List<(string Text, bool IsTitle, ZoneColor? Color)> { (block.Title, true, null) };
+
+        if (block.IsEmpty)
+        {
+            lines.Add((block.EmptyText, false, null));
+            return lines;
+        }
+
+        foreach (var row in block.Rows)
+        {
+            var printed = Break(row.Text);
+            if (printed.Count == 0) printed.Add(string.Empty);
+
+            for (var index = 0; index < printed.Count; index++)
+                lines.Add((printed[index], false, index == 0 ? row.Color : null));
+        }
+
+        return lines;
+    }
+
+    /// <summary>
+    /// A row's text as the lines it prints, normalised exactly as <see cref="LegendContent.Of"/>
+    /// normalises both sides of the comparison — broken at either line-break character, trimmed,
+    /// blank pieces dropped.
+    /// </summary>
+    private static List<string> Break(string? text) => (text ?? string.Empty)
+        .Split('\r', '\n')
+        .Select(line => line.Trim())
+        .Where(line => line.Length > 0)
+        .ToList();
 
     /// <summary>What the layout preview calls the legend.</summary>
     public const string LegendLabel = "防火檢討圖例";

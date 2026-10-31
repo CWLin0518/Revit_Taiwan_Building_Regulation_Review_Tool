@@ -68,7 +68,8 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `SheetLayout` | `SheetLayout.cs` | `Arrange`（排版）、`WithSlotMovedTo`（預覽拖曳）、`WithReportedIssues`（Revit 才知道的問題）、`CanBePlaced` |
 | `ReviewSummaryRow` | `ReviewSummaryRow.cs` | SPEC §12.1 的摘要列；非符合狀態一定要有理由，且拒收只寫「ok／符合」的不可追溯文字；過期標〔需更新〕、推定符號標在條文括號內 |
 | `ReviewSummary`、`ReviewSummarySection` | `ReviewSummary.cs` | SPEC §12.1 的區劃檢討摘要：由 `ReviewTable` 建出每個檢討項目的摘要列、總狀態、統計與圖紙註記（規則版本、檢討時間、過期、推定符號） |
-| `ReviewLegendModel`、`LegendBlock`、`LegendRow` | `ReviewLegendModel.cs` | SPEC §12.2 的四區圖例；`SlotRequest` 估算所需紙張大小餵給排版 |
+| `ReviewLegendModel`、`LegendBlock`、`LegendRow` | `ReviewLegendModel.cs` | SPEC §12.2 的四區圖例；`Draw` 排出逐行版面，`SlotRequest` 直接取它的尺寸餵給排版 |
+| `LegendDrawing`、`LegendLinePlacement` | `LegendDrawing.cs` | 圖例在紙上的逐行位置（公釐、以圖例自己的左下角為原點、Y 向上）與色塊矩形；`Content` 由畫出來的行回推 `LegendContent`，所以「要畫的」與「要比的」同一個來源（P4-T05） |
 | `ReviewLegend` | `ReviewLegend.cs` | 把摘要、檢討表的 Type 彙總、`ReviewMarkupPlan` 畫出來的紅色標示與區劃底色、規則版本／時間／執行狀態填進四個圖例區（P4-T03） |
 | `LegendTemplateChoice`、`LegendHostKind`、`LegendTemplateOption`、`LegendHostAvailability` | `LegendTemplateChoice.cs` | 圖例要放在哪種視圖（圖例視圖／退用繪圖視圖）、要套哪個 View Template，以及每一種 fallback 的明確警告（P4-T03） |
 | `LegendContent` | `LegendContent.cs` | 一份圖例「說了什麼」：印出的行＋色塊，兩邊同樣正規化，供重跑比對 |
@@ -397,6 +398,32 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 - **視埠的刪除在刪掉的那一刻再確認一次標記**。`Remove` 步驟是計畫算出來的，但從讀回到執行之間
   使用者可能動過；標記不在了就改回報需人工處理，不刪。只刪自己的視埠這條在 §6.2.4 是計畫層的規則，
   在這裡是執行層的最後一道關。
+
+#### 6.2.6 圖例的逐行版面（P4-T05）
+
+- **「保留多少紙」與「要畫什麼幾何」出自同一次計算**（`ReviewLegendModel.Draw` → `LegendDrawing`，
+  `SlotRequest` 直接取它的 `WidthMm`／`HeightMm`）。兩邊各算一次的代價不是算錯一點：排版檢查的是
+  它自己發明的那個數字，所以圖例溢出視埠時 `SheetLayoutIssue` **什麼都不會報**——那正是這組
+  issue 存在的理由。估算本身仍然是估算（文字的真實寬度要等 Revit 排好字形才知道，而版面必須在
+  建立任何視圖之前就預覽得出來，SPEC §12.3），這一條消掉的是另一種、可以避免的錯：兩邊互相不一致。
+- **一行就是一行印出來的字**。一列的文字自帶換行時逐行拆開，拆法與 `LegendContent.Of` 兩側的
+  正規化完全相同（在 `\r`／`\n` 處拆、trim、丟掉空行）。這同時解決兩件事：`LegendContent` 的比對
+  單位一致（§6.2.2），以及紙張要按真正會印出幾行來保留——人工覆寫的理由是在多行輸入框打的
+  （`FireReviewOverrideDialog`），按一行保留卻印出三行就是前一條說的那種無人回報的溢出。
+- **一列的顏色只掛在它的第一行**。色塊屬於那一列（一列一個結果），沿著折行重複畫會讓圖上看起來
+  有好幾個結果。整列印不出任何字時仍然產生一行（空字串），色塊才不會被默默丟掉——`LegendContent`
+  兩側都會丟掉那個空行、兩側都留著色塊，所以比對仍然相等。
+- **色塊是與文字一樣高的色條，不是邊長 `SwatchFactor` × 文字高的正方形**。那個係數是色塊欄
+  **保留的寬度**（2.2×），而行高只有 1.6×；畫成正方形會比它所屬的那一行還高，蓋到上下兩列。
+- **整份圖例沒有任何顏色時不保留色塊欄**，各行就從 padding 開始，而不是留一條空的欄溝。
+- **座標與這一層其他地方同一個慣例**：公釐、以圖例自己的左下角為原點、Y 向上（`SheetRegion`），
+  所以 Adapter 只在邊界換成 feet，不必翻轉任何軸。閱讀順序就是 Y 由大到小，正好是 Adapter
+  讀回文字時的排序方式。
+- **高度公式與排版迴圈必須對得上**：高度是公式算的、各行是迴圈排的，兩邊對「有幾個區塊間距」的
+  看法一旦不同，圖例就會一端多出空白、另一端的內容貼著邊，而所有「有沒有超出範圍」的斷言都還是
+  會通過。所以測試同時釘住第一行的上緣與最後一行的下緣（`TheHeightIsExactlyTheLinesAndGapsItPlaced`）。
+  反向驗證中「最後一個區塊後面也加間距」這個變異**確認不可觀察**（`top` 在最後一行之後沒人再讀），
+  刻意不為它硬湊一條測試。
 
 ### 6.3 待定
 

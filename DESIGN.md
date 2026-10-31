@@ -118,6 +118,7 @@
 | 檢討視圖標示 | `ReviewMarkup`、`ReviewMarkupColors`、`Revit/Reviews/RevitReviewViewMarker` | 在專用視圖塗色、標示未符合；未符合的顏色（`#FF0000`）只定義在 `ReviewMarkupColors.Fail`，標示器與圖例共用 |
 | 圖說版面與碰撞 | `Application/Documentation/SheetRegion`、`SheetLayoutTemplate`、`SheetSlotRequest`、`ViewportSlot`、`SheetLayout`、`SheetLayoutIssue` | 紙張（公釐）、自動排版、保留人工位置、重新排版、重疊／超出邊界／放不下的可操作錯誤 |
 | 圖說內容模型 | `Application/Documentation/ReviewSummaryRow`、`ReviewSummary`、`ReviewLegendModel`、`ReviewLegend`、`DocumentationSettings` | 摘要列（拒收不可追溯文字）、由 `ReviewTable` 建出的區劃檢討摘要與圖紙註記、四區圖例與所需紙張估算、由摘要與標示計畫填出圖例內容（Type 彙總、顏色說明、規則版本與執行狀態）、樣板設定 |
+| 圖例的逐行版面 | `Application/Documentation/ReviewLegendModel.Draw`、`LegendDrawing`、`LegendLinePlacement` | 圖例在紙上的逐行位置（公釐、以圖例自己的左下角為原點、Y 向上）＋色塊矩形，**同時**是 `SlotRequest` 保留的尺寸與 Adapter 要畫的幾何（兩邊各算一次必定對不上，溢出視埠且沒人回報）。一列的文字自帶換行時逐行拆開，與 `LegendContent` 的比對單位相同。任何「先預覽版面、後才真的畫」的內容都可沿用這個形式 |
 | 圖紙的圖框選擇 | `Application/Documentation/SheetTitleBlockChoice`、`SheetTitleBlockOption` | 設定指定的圖框找不到／只差大小寫／有數個同名／專案完全沒有圖框，四種情形各有明確警告且不悄悄替換；不阻擋圖紙建立。紙張尺寸與圖框保留區不在這裡，要成對交給 `SheetLayoutTemplate.WithPaper`／`WithReserved` |
 | 圖例視圖的樣板與重跑更新 | `Application/Documentation/LegendTemplateChoice`、`LegendContent`、`LegendUpdatePlan` | 指名的 View Template 找不到就退用預設並明確警告、專案沒有圖例視圖時退用繪圖視圖、重跑靠 UniqueId 找既有圖例並比對內容輸出 Create／Update／Unchanged／Remove（別的圖紙上的多餘圖例改回報不刪） |
 | 圖紙與視埠的重跑更新 | `Application/Documentation/SheetAssemblyPlan`、`SheetStep`、`ViewportStep`、`ExistingSheet`、`ExistingViewport` | 重跑不新增重複圖紙：工作包記錄說「是哪一張」、受管理標記說「是不是本工具的」，沒有標記就不改寫而另建並回報；視埠靠「它顯示的視圖 UniqueId」對上 slot，位置由 `SheetLayout.Arrange` 決定（保留人工位置），只刪自己的視埠、別人的視埠擋到路時回報不動 |
