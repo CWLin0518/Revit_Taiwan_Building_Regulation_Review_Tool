@@ -17,7 +17,7 @@ namespace BuildingRegulationReview.Core.Tests.Documentation;
 /// The distinction the tests spend most of their assertions on is <c>RolledBack</c> against
 /// <c>Stopped</c>, because telling a user「已全部復原」about a run that never touched the model sends
 /// them looking for changes that were never made. The adapter that does the touching is verified on a
-/// real model (驗證清單 V-37); everything asserted here runs with no Revit open.
+/// real model (驗證清單 V-38); everything asserted here runs with no Revit open.
 /// </remarks>
 public sealed class SheetAssemblyResultTests
 {

@@ -54,7 +54,7 @@ public sealed class SheetAssemblyResultItem
 /// <remarks>
 /// Nothing here touches a document, so the counting, the log and the rule that a preview reports no
 /// changes are testable with no Revit open — which is the only coverage the adapter's own code can
-/// get (the Revit side is verified on a real model, 驗證清單 V-37).
+/// get (the Revit side is verified on a real model, 驗證清單 V-38).
 /// </remarks>
 public sealed class SheetAssemblyResult
 {
