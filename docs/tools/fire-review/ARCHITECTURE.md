@@ -86,6 +86,9 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `ReviewMarkupColors` | `../Reviews/ReviewMarkupColors.cs` | 檢討視圖唯一會自己上的顏色（未符合＝`#FF0000`）；Revit 標示器與圖例共用同一個值 |
 | `ReviewRunStateText` | `../Reviews/ReviewReadableText.cs` | 執行狀態的中文（執行中／已完成／已取消／執行失敗），SPEC §12.2 要印在圖上 |
 | `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴 |
+| `DocumentationEligibility` | `DocumentationEligibility.cs` | SPEC §12.4 的過期防護：沒有已完成紀錄＝連預覽都不行、過期＝只能預覽、現行＝可以出圖；拒絕的理由用摘要自己的字（P4-T05） |
+| `ReviewSheetSlots` | `ReviewSheetSlots.cs` | 圖紙的三個 slot key（`plan`、`legend`、`diagram`）。會被寫進視埠的位置記錄，所以逐字固定（P4-T05） |
+| `FireReviewDocumentModel`、`FireReviewDocumentResult` | `src/BuildingRegulationReview/FireReview/FireReviewDocumentModel.cs` | 圖說的 use case（外掛專案，吃 `Document`、不碰 WPF）：`Read`（能不能出圖，不開交易）、`Produce`／`TryProduce`（外層 `TransactionGroup` 底下建圖例→量紙張→讀回圖紙→排版→組裝→回寫工作包，`dryRun` 整批復原）（P4-T05，§6.2.8） |
 
 檔案欄的相對路徑以 `src/BuildingRegulationReview.Application/Documentation/` 為基準；標 `Revit/` 開頭的兩個
 類別在 Revit Adapter 專案（`src/BuildingRegulationReview.Revit/Documentation/`），是這一節唯一參考 Revit API 的程式。
@@ -480,6 +483,40 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   原因）。呼叫端因此不必記得這條規則，也**不得**再重複回報一次。plan 的 `Summary` 一併寫成註記，
   比照 `SheetAssemblyResult.Builder` 把 plan 的摘要種進結果。
 
+#### 6.2.8 圖說的 use case 與過期防護（P4-T05）
+
+`FireReviewDocumentModel`（外掛專案 `FireReview/`，吃 `Document`、不碰 WPF，ADR-0004）是 §6.2.1～§6.2.7
+全部零件的唯一呼叫端：面板項目與 `fire_review_document_*` MCP 工具都呼叫它，所以代理驗到的就是按鈕做的事。
+
+- **過期防護是三態，不是兩態**（SPEC §12.4「過期結果不得標示為正式完成圖說」）。判定抽成
+  `Application/Documentation/DocumentationEligibility`（純邏輯、可測，不吃 `Document`）：
+  **沒有已完成的檢討紀錄**＝連預覽都不行（沒有東西可印）；**過期**＝可以預覽、不可出圖；
+  **現行**＝兩者皆可。預覽不寫任何東西到模型，拒絕它只會讓使用者在重新檢討之前看不到哪幾列掛著
+  〔需更新〕。拒絕的理由用 `ReviewSummary.StaleReasons` 的原字，不自己另寫一套說法（同 §6.2.1：
+  一張圖紙與那個擋下它的訊息不能對「為什麼過期」給出兩種版本）。
+  這條**不是** `DocumentationSettings` 的欄位、也不得變成欄位：「不得」是規則，有開關的規則是偏好。
+- **一個外層 `TransactionGroup`「產生防火檢討圖說」包住整個階段**。圖例必須先存在且提交，
+  `RevitSheetWriter.Assemble` 才放得上圖紙，而 `Assemble` 會開**它自己的** `TransactionGroup`
+  （所以呼叫 `Assemble` 前一定要先關掉圖例那個 `Transaction`）。因此 `dryRun` 由**這個外層 group**
+  `RollBack()`：`Assemble(dryRun: true)` 只復原它自己那一組，圖例視圖會留著；反過來若讓圖例自己復原，
+  圖紙預覽會變成「找不到要放上圖紙的視圖」，預覽出來的就不是真的那張圖。非 `dryRun` 時
+  `Assimilate()`（SPEC §13.2，比照 `FireReviewModel.Save`）。
+- **slot key 是持久化的字串**（`Application/Documentation/ReviewSheetSlots`：`plan`、`legend`、
+  `diagram`）。每個本工具放的視埠都把 slot 記在位置記錄裡（`ViewportPlacementSignature`），改字串等於
+  告訴既有圖紙「你身上那個視埠屬於一個沒人要的 slot」——記錄對不上就被當成人工位置，新 slot 會排到
+  它上面。比照 `ManagedOutputKey` 的 token，逐字測試守住。
+- **沒有視圖的 slot 不送進排版**。空 slot 會保留紙、計畫一個視埠，然後在組裝交易裡以
+  「找不到要放上圖紙的視圖」失敗——讀起來像故障，但它其實只是「沒有」。改成不送這個 slot，
+  原因寫進 `DocumentationNotes`。三個 slot 全都沒有視圖時整批復原、不建立一張空圖紙。
+- **工作包的回寫在外層 group 內、只在非 `dryRun` 時做**。`LegendApplyResult.RememberedUniqueIds`
+  一律回寫（即使這次沒印出圖例），否則使用者刪掉的圖例 id 會被永遠記著；`dryRun` 不回寫
+  （比照 `SheetAssemblyResult.Preview` 不帶 sheet id——那些視圖馬上要被復原，id 會指向不存在的東西）。
+- **scan 失敗的理由優先於「還沒有檢討紀錄」**。工作包已不在模型中時說「請先執行開始檢討」是把使用者
+  送去一個同樣跑不起來的功能，所以 `Produce` 先看 `FireReviewScan.Failure`。
+- **圖說與檢討讀的是同一次掃描**（`FireReviewScan`）。另讀一次模型就可能跟使用者眼前的檢討表不一致；
+  `FireReviewScan` 為此多帶一個 `PackageStaleness`（`Scan` 本來就算過，只是沒有留下來），
+  讓摘要能同時說出紀錄自己的過期理由與工作包的。
+
 ### 6.3 待定
 
 - 摘要列的理由長度上限：目前不截斷，整句 `說明` 都進 `ReviewSummaryRow.Reason`（第79條之4 外牆那幾
@@ -493,10 +530,12 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   原本待實測的「`manualRegions` 要傳哪些」**已定案**（2026-10-31）：靠視埠上的位置記錄
   （`ViewportPlacementSignature`）比對上次工具放在哪與現在在哪，對不上的才是人工位置；沒有記錄或
   記錄讀不懂的一律算人工位置。所以不會出現「永遠保留第一次的位置」。
-- Revit 端的圖例視圖（`RevitLegendWriter`）**已實作**（2026-10-31，見 §6.2.7）。**還沒有呼叫端**：
-  圖說的 use case（`FireReviewDocumentModel`，吃 `Document`、不碰 WPF）、面板項目與
-  `fire_review_document_*` MCP 工具（原則 1）都還沒做，所以 `RevitLegendWriter` 與
-  `RevitSheetWriter` 到目前為止一行都沒被執行過（零覆蓋，驗證清單 V-38、V-39）。
+- Revit 端的圖例視圖（`RevitLegendWriter`）**已實作**（2026-10-31，見 §6.2.7），
+  **圖說 use case（`FireReviewDocumentModel`）已接上**（2026-11-01，見 §6.2.8），三個 Adapter
+  （`RevitSheetWriter`、`RevitTitleBlockCatalog`、`RevitLegendWriter`）因此改為 `public`。
+  **仍沒有使用者入口**：面板項目與 `fire_review_document_*` MCP 工具（原則 1）還沒做，
+  所以這 1650 行加上 use case 本身在實機上一行都還沒被執行過（Core 測試驗不到，需要 `Document`；
+  驗證清單 V-38、V-39）。
   排版預覽視窗要把 `Article164LayoutPreviewWindow` 抽成共用（DESIGN §4.1），並在那時決定摘要列理由的
   截斷規則（本節第一項）。
   **仍待實機驗證**：這段程式目前沒有任何呼叫端（面板項目與 use case 屬 P4-T05），

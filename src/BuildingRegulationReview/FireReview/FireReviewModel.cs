@@ -37,6 +37,13 @@ namespace BuildingRegulationReview.FireReview
         public ReviewRun PreviousRun { get; set; }
         public StoredRunInspection Stored { get; set; }
 
+        /// <summary>
+        /// What the Area／Boundary probe said about the package itself (spec 11.1), kept so the 圖說
+        /// phase can state the package's own 過期 reasons beside the run's
+        /// (<c>ReviewSummary.Build</c>'s <c>packageStaleness</c>). Null when the probe threw.
+        /// </summary>
+        public StalenessVerdict PackageStaleness { get; set; }
+
         /// <summary>The evidence baseline of the model as this scan read it; null when candidates could not be read.</summary>
         public ReviewBaseline CurrentBaseline { get; set; }
         public ReviewTable StoredTable { get; set; }
@@ -202,9 +209,11 @@ namespace BuildingRegulationReview.FireReview
 
             // Spec 11.1「Area／Boundary 未過期」: the same probe the Region Editor uses.
             var boundaryReasons = new List<string>();
+            StalenessVerdict packageStaleness = null;
             try
             {
                 var verdict = ReviewStaleness.Evaluate(package, new RevitReviewStalenessProbe(document).Observe(package), now);
+                packageStaleness = verdict;
                 boundaryReasons.AddRange(verdict.Reasons);
                 if (verdict.Changed)
                 {
@@ -273,6 +282,7 @@ namespace BuildingRegulationReview.FireReview
                 Inputs = inputs,
                 Environment = environment,
                 Readiness = readiness,
+                PackageStaleness = packageStaleness,
                 Prescan = watch.Elapsed
             };
 

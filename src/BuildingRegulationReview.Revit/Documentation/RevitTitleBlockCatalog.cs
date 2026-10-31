@@ -28,7 +28,7 @@ namespace BuildingRegulationReview.Revit.Documentation;
 /// alone (that drops the reserved regions and lays the content over the title block).
 /// </para>
 /// </remarks>
-internal sealed class RevitTitleBlockCatalog
+public sealed class RevitTitleBlockCatalog
 {
     private readonly Document _document;
 

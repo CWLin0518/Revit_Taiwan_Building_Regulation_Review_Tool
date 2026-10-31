@@ -20,7 +20,7 @@ namespace BuildingRegulationReview.Revit.Documentation;
 /// <see cref="SheetLayout.Arrange"/>. Reading them separately is how the preview and the sheet end
 /// up disagreeing about where a viewport is.
 /// </remarks>
-internal sealed class SheetReadback
+public sealed class SheetReadback
 {
     internal SheetReadback(
         ViewSheet? sheet,
@@ -93,7 +93,7 @@ internal sealed class SheetReadback
 /// group back: a preview leaves the project exactly as it was, which is what the MCP tools promise.
 /// </para>
 /// </remarks>
-internal sealed class RevitSheetWriter
+public sealed class RevitSheetWriter
 {
     private readonly Document _document;
     private readonly RevitTitleBlockCatalog _titleBlocks;
@@ -105,6 +105,29 @@ internal sealed class RevitSheetWriter
     }
 
     public RevitTitleBlockCatalog TitleBlocks => _titleBlocks;
+
+    /// <summary>
+    /// Whether a sheet name is already used, for <see cref="SheetAssemblyPlan.Build"/>'s
+    /// <c>isNameTaken</c>. Case-insensitive, as Revit's own uniqueness rule is.
+    /// </summary>
+    public bool IsSheetNameTaken(string name) => !string.IsNullOrWhiteSpace(name) && Sheets()
+        .Any(sheet => string.Equals(sheet.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Whether a sheet number is already used, for <see cref="SheetAssemblyPlan.Build"/>'s
+    /// <c>isNumberTaken</c>.
+    /// </summary>
+    /// <remarks>
+    /// Revit refuses a duplicate sheet number outright, so a plan built without this probe is a plan
+    /// that fails inside the assembly transaction on the second storey of the same prefix — the one
+    /// case this tool is certain to meet.
+    /// </remarks>
+    public bool IsSheetNumberTaken(string number) => !string.IsNullOrWhiteSpace(number) && Sheets()
+        .Any(sheet => string.Equals(sheet.SheetNumber, number, StringComparison.OrdinalIgnoreCase));
+
+    private IEnumerable<ViewSheet> Sheets() => new FilteredElementCollector(_document)
+        .OfClass(typeof(ViewSheet))
+        .Cast<ViewSheet>();
 
     // ---- reading back --------------------------------------------------------------------------
 
