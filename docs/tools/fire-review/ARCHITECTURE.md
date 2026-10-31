@@ -92,6 +92,7 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `DocumentationReport`、`DocumentationReportSection` | `DocumentationReport.cs` | 一次圖說製作給人看的樣子：一行標題＋六塊（模型變更／檢討摘要／圖紙排版／註記／需人工處理／逐項結果）。面板項目與 MCP 工具共用；被擋的理由優先於圖紙摘要，同一句話只出現一次但只有一個階段知道的話一定出現（P4-T05，§6.2.9） |
 | `FireReviewDocumentWindow`、`FireReviewDocumentCommand`、`ReviewPackagePicker` | `src/BuildingRegulationReview/FireReview/`、`src/BuildingRegulationReview/FireReviewDocumentCommand.cs` | 面板項目「圖說製作」：無模式視窗（掃描／預覽／產生都經一個 `ExternalEvent`）、面板進入點、三個面板項目共用的套件選擇流程（P4-T05，§6.2.9） |
 | `DocumentCheckTool`、`DocumentRunTool`、`DocumentOutputTool`、`FireReviewDocumentJson` | `src/BuildingRegulationReview/Mcp/FireReview/FireReviewMcpTools.cs`、`FireReviewDocumentJson.cs` | 圖說的三個 MCP 工具（`fire_review_document_check`／`_run`／`_get_output`）與它們的 JSON：包的是面板按下去呼叫的同一段 use case 與同一份 `DocumentationReport` 用字，只多加 UniqueId、毫米與筆數（P4-T05，§6.2.10） |
+| `SheetLayoutPreviewWindow` | `src/BuildingRegulationReview/Documentation/SheetLayoutPreviewWindow.cs` | 共用的排版預覽視窗（DESIGN §4.1）：畫紙張、保留區與每個視埠，拖曳安排位置，隨拖曳列出重疊／超出邊界／放不下，「重新排版」，有擋下的問題時不讓確定。只顯示與拖曳，位置與碰撞一律問 `SheetLayout`（P4-T05，§6.2.11） |
 
 檔案欄的相對路徑以 `src/BuildingRegulationReview.Application/Documentation/` 為基準；標 `Revit/` 開頭的兩個
 類別在 Revit Adapter 專案（`src/BuildingRegulationReview.Revit/Documentation/`），是這一節唯一參考 Revit API 的程式。
@@ -553,7 +554,7 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   說明、只有一個就不問、完全沒有就給一句指向前一步的訊息。編輯器與檢討兩個既有呼叫端一併改用它，
   編輯器的標籤因此也會退用來源樓層平面名稱（原本只會退成 GUID）。
 - **欄位 UI（文字高度、圖框、圖號前綴、單線圖）還沒做**，目前一律 `DocumentationSettings.Default`；
-  只有「重新排版」（`SheetLayoutMode`）有勾選框。欄位與排版預覽視窗一起做（見 §6.3）。
+  有勾選框的只有「重新排版」（`SheetLayoutMode`），視埠位置則由「排版預覽」按鈕負責（§6.2.11）。
 
 #### 6.2.10 圖說的 MCP 工具（P4-T05）
 
@@ -588,11 +589,47 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 - **組裝有失敗項時回 `McpToolResult.Failure`**：模型可能已經留下一半的結果（use case 只在例外時整批
   復原），不能讓代理讀成做完了。`dryRun` 不看 `IsComplete`——試跑按定義永遠不完整。
 
+#### 6.2.11 排版預覽（P4-T05）
+
+SPEC §12.3「建立前顯示視埠位置預覽與碰撞檢查」。視窗是共用的
+`src/BuildingRegulationReview/Documentation/SheetLayoutPreviewWindow.cs`（DESIGN §4.1；第 164 條圖說
+一併改用它，原本的 `Article164LayoutPreviewWindow` 已刪除）。
+
+| 層 | 做什麼 |
+| --- | --- |
+| `SheetLayout`（Application） | 位置、碰撞、「重新排版」。新增 `Regions`（每個視埠在哪裡，形狀就是 `Arrange` 吃的人工位置）與 `Rearranged()`（丟掉人工位置重排，保留 adapter 回報的問題）、`ReportedIssues` |
+| `SheetLayoutPreviewWindow`（外掛） | 只畫與拖曳：紙張、保留區、每個視埠的色塊與公釐尺寸、隨拖曳更新的問題清單、「重新排版」、`Placements` |
+| `FireReviewDocumentModel.Produce` | 新參數 `placements`：有給就當成全部的人工位置（`mode` 不再決定什麼，預覽本來就是在那個 mode 下算出來的） |
+| 面板「排版預覽」按鈕 | 在同一個 request（API context＝WPF UI thread）裡：`dryRun` 試算 → 開預覽 → 按確定才用 `placements` 真的跑 |
+| `fire_review_document_run` 的 `placements` | 代理版的同一件事：`slotKey` ＋中心點公釐，先內部試算拿到排版再 `WithSlotMovedTo` 套上去（原則 1） |
+
+**幾個刻意的決定**
+
+- **視窗不自己算位置、不自己判斷重疊**。一次拖曳就是一次 `SheetLayout.WithSlotMovedTo`，畫面上的每個
+  數字、每一條問題、「重新排版」都是重新問 `SheetLayout`。否則預覽會跟真的做出來的圖紙各說一套
+  （DESIGN §4.1 的要求）。
+- **回傳整塊 `Regions` 而不是中心點**。使用者可能在視窗裡按過「重新排版」，那時視埠大小會跟試算那次
+  不同（`Stack` 會重新分配高度）；只送中心點，真的跑的時候會用另一組大小算，畫面上確認的排版就不是
+  做出來的那一張。MCP 的 `placements` 收中心點是因為代理沒有「看過的那一張」，中心點要套在本次算出來
+  的大小上才對。
+- **有擋下的問題時「確定」停用**，理由寫在按鈕的提示與清單上。這不是多一道防線：`SheetAssemblyPlan`
+  對 `CanBePlaced` 為 false 的排版本來就一個視埠都不放（`blockedByLayout`），讓人按下去只會換一個比較
+  晚、比較難懂的失敗。
+- **預覽到真的跑之間不經過第二次讀模型**。試算、拖曳、真的跑都在同一個 request 裡（Revit 的 API
+  context 就是 WPF UI thread），所以沒有「確認的是舊模型、做出來的是新模型」這個空窗。
+- **`placements` 讓 `mode` 失效是故意的**。預覽是在使用者勾的「重新排版」狀態下算出來的，視窗裡的
+  「重新排版」按鈕也已經給過一次機會；真的跑的時候再套一次 mode 會把剛剛確認的位置丟掉。
+- **第 164 條那邊沒有留白也沒有保留區**（`marginMm: 0`）。`GetTitleBlockBounds` 量到的是圖框族群的整體
+  範圍，API 沒有說哪一條是圖框文字區；猜一條出來會對著不存在的圖框報警，所以那個工具維持原本「整張紙
+  都能放」。兩個色塊以人工位置傳進 `Arrange`，預覽一打開就是它原本的左右配置。
+
 ### 6.3 待定
 
 - 摘要列的理由長度上限：目前不截斷，整句 `說明` 都進 `ReviewSummaryRow.Reason`（第79條之4 外牆那幾
   句有數百字）。斷行與截斷屬版面問題，P4-T04 做完圖紙組裝仍未決定（排版只決定視埠的位置與大小，
-  不決定一行字怎麼斷），移到 P4-T05 做預覽視窗時一併決定，不在這裡先挑一個數字。
+  不決定一行字怎麼斷）。P4-T05 的排版預覽視窗（§6.2.11）只畫視埠外框，不畫圖例內容的逐行文字，
+  所以還是看不到「一行字在紙上多長」；跟 `DocumentationSettings` 的欄位 UI 一起決定（文字高度是同一
+  件事的另一半），仍不在這裡先挑一個數字。
 - ~~`ReviewSummary` 還沒有圖說專屬的 MCP 工具可讓代理讀到~~ **已做**（2026-11-01，見 §6.2.10）：
   `fire_review_document_check` 回傳整份摘要（總狀態、各檢討項目統計、規則版本、註記、需更新的理由）。
 - Revit 端的圖紙組裝（`RevitSheetWriter`、`RevitTitleBlockCatalog`）**已實作**（2026-10-31，見
@@ -606,8 +643,8 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   （`RevitSheetWriter`、`RevitTitleBlockCatalog`、`RevitLegendWriter`）因此改為 `public`。
   **入口已全部接上**：面板項目「圖說製作」（2026-11-01，§6.2.9）與 `fire_review_document_*` MCP 工具
   （2026-11-01，§6.2.10）都呼叫同一段 use case。
-  排版預覽視窗要把 `Article164LayoutPreviewWindow` 抽成共用（DESIGN §4.1），並在那時決定摘要列理由的
-  截斷規則（本節第一項）。
+  **排版預覽視窗已抽成共用**（2026-11-01，見 §6.2.11）：`SheetLayoutPreviewWindow`，第 164 條圖說
+  一併改用它。
   **仍待實機驗證**：這 1650 行加上 use case、面板視窗與三個 MCP 工具在實機上一行都還沒被執行過
   （Core 測試驗不到，需要 `Document`）；驗證項已登記 V-38～V-42
   （[checklist](../../verification/checklist.md) §3.1）。
@@ -617,5 +654,9 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   但那也等於 Unchanged 永遠不出現，屆時要實測確認。
 - ~~圖說的 MCP 工具（原則 1）在 P4-T05 一併設計~~ **已做**（2026-11-01，見 §6.2.10）：
   `fire_review_document_check`、`_document_run`、`_document_get_output`。
-- 排版預覽視窗要把 `Article164LayoutPreviewWindow` 抽成共用（DESIGN.md §4.1 已標註），P4-T04 未做，移到 P4-T05。
+- ~~排版預覽視窗要把 `Article164LayoutPreviewWindow` 抽成共用（DESIGN.md §4.1 已標註）~~ **已做**
+  （2026-11-01，見 §6.2.11）：共用視窗是 `SheetLayoutPreviewWindow`，舊的 164 專用視窗已刪除。
+- `DocumentationSettings` 的欄位 UI（文字高度、圖框、圖例樣板、圖號前綴、單線圖、面積小數位）尚未做，
+  面板與三個 MCP 工具一律用 `DocumentationSettings.Default`；做好之後 `fire_review_document_run` 也要
+  開對應參數（原則 1）。
 

@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Autodesk.Revit.UI;
 using BuildingRegulationReview.Application.Documentation;
+using BuildingRegulationReview.Documentation;
 using UIApplication = Autodesk.Revit.UI.UIApplication;
 
 namespace BuildingRegulationReview.FireReview
@@ -65,6 +66,15 @@ namespace BuildingRegulationReview.FireReview
             ToolTip = "完整跑一次圖說製作並回報結果，最後整批復原；模型不會留下任何變更。"
         };
 
+        private readonly Button _arrange = new Button
+        {
+            Content = "排版預覽",
+            Padding = new Thickness(10, 2, 10, 2),
+            Margin = new Thickness(0, 0, 6, 0),
+            IsEnabled = false,
+            ToolTip = "先試算一次圖說，在圖紙上拖曳視埠安排位置；按「確定」後就照那個排版產生圖說。"
+        };
+
         private readonly Button _produce = new Button
         {
             Content = "產生圖說",
@@ -117,6 +127,7 @@ namespace BuildingRegulationReview.FireReview
 
             _rescan.Click += (_, __) => RequestScan();
             _preview.Click += (_, __) => RequestProduce(dryRun: true);
+            _arrange.Click += (_, __) => RequestLayoutPreview();
             _produce.Click += (_, __) => RequestProduce(dryRun: false);
             _copy.Click += (_, __) => CopyReport();
 
@@ -125,6 +136,7 @@ namespace BuildingRegulationReview.FireReview
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
             buttons.Children.Add(_rescan);
             buttons.Children.Add(_preview);
+            buttons.Children.Add(_arrange);
             buttons.Children.Add(_produce);
             buttons.Children.Add(_copy);
             buttons.Children.Add(_status);
@@ -212,6 +224,68 @@ namespace BuildingRegulationReview.FireReview
             });
         }
 
+        /// <summary>
+        /// 排版預覽 (spec 12.3「建立前顯示視埠位置預覽與碰撞檢查」): a run that changes nothing, the
+        /// arrangement it produced shown for the user to move things around in, and then — only if
+        /// they accept it — the real run, built from exactly what they confirmed.
+        /// </summary>
+        /// <remarks>
+        /// The dialog is shown inside the request, which is Revit's API context and also the WPF UI
+        /// thread, so the trial run, the arranging and the real run are one operation: nothing of
+        /// the model can change under the arrangement between it being drawn and it being built.
+        /// </remarks>
+        private void RequestLayoutPreview()
+        {
+            if (_busy || _scan == null || Post == null) return;
+
+            var mode = _relayout.IsChecked == true ? SheetLayoutMode.Relayout : SheetLayoutMode.KeepManualPositions;
+            var settings = DocumentationSettings.Default;
+
+            SetBusy(true, "正在試算排版…");
+            Post(application =>
+            {
+                var document = application.ActiveUIDocument?.Document;
+                if (document == null)
+                {
+                    SetBusy(false, string.Empty);
+                    ShowVerdict("找不到作用中的 Revit 專案，這次沒有產生圖說。", FailBrush);
+                    return;
+                }
+
+                var trial = FireReviewDocumentModel.TryProduce(document, _scan, settings, mode, dryRun: true);
+                if (trial.Blocked != null || trial.Layout == null)
+                {
+                    // Nothing to arrange: the trial says why, in its own words.
+                    Apply(trial);
+                    SetBusy(false, string.Empty);
+                    return;
+                }
+
+                var preview = new SheetLayoutPreviewWindow(
+                    trial.Layout,
+                    "防火檢討圖說排版預覽",
+                    "這是試算出來的排版，模型目前還沒有變更；按「確定」後才會依這個排版產生圖說。")
+                {
+                    Owner = this
+                };
+
+                if (preview.ShowDialog() != true)
+                {
+                    Apply(trial);
+                    SetBusy(false, "已取消排版，模型沒有變更。");
+                    return;
+                }
+
+                var result = FireReviewDocumentModel.TryProduce(
+                    document, _scan, settings, mode, dryRun: false, preview.Placements);
+
+                if (result.Package != null) _scan.Package = result.Package;
+
+                Apply(result);
+                SetBusy(false, string.Empty);
+            });
+        }
+
         /// <summary>What the scan found: the verdict line, and which buttons it allows.</summary>
         private void Apply(FireReviewScan scan)
         {
@@ -278,6 +352,10 @@ namespace BuildingRegulationReview.FireReview
             // 過期 may be previewed but not issued (spec 12.4): the preview writes nothing, and it is
             // the only way to see which lines carry 〔需更新〕 before re-running the review.
             _produce.IsEnabled = !_busy && _eligibility != null && _eligibility.CanIssue;
+
+            // 排版預覽 ends in a real run, so it is offered exactly where 產生圖說 is. A 過期 result's
+            // layout is still visible — the 預覽 report lists every viewport and every collision.
+            _arrange.IsEnabled = _produce.IsEnabled;
         }
 
         private void SetBusy(bool busy, string status)

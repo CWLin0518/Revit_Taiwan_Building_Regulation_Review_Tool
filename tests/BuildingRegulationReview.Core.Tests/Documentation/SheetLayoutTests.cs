@@ -498,4 +498,105 @@ public class SheetLayoutTests
             Assert.All(layout.Slots, slot => Assert.True(template.Paper.Contains(slot.Region), where + "：" + slot));
         }
     }
+
+    /// <summary>
+    /// What the preview window hands back to the run: the regions it ends with, fed to
+    /// <see cref="SheetLayout.Arrange"/> as manual positions, have to come out as the same sheet —
+    /// otherwise the user confirms one arrangement and gets another (spec 12.3).
+    /// </summary>
+    [Fact]
+    public void TheRegionsOfALayoutArrangeIntoTheSameLayout()
+    {
+        var template = SheetLayoutTemplate.Default;
+        var requests = new[] { Plan(), Legend("legend.summary", 60, 90), Legend("legend.types", 60, 120) };
+
+        var arranged = SheetLayout.Arrange(template, requests);
+        var moved = arranged.WithSlotMovedTo("legend.types", 300, 120);
+
+        var rebuilt = SheetLayout.Arrange(template, requests, moved.Regions);
+
+        Assert.Equal(moved.Slots.Count, rebuilt.Slots.Count);
+        foreach (var slot in moved.Slots)
+        {
+            var same = rebuilt.Slot(slot.Key)!;
+            Assert.Equal(slot.Region.LeftMm, same.Region.LeftMm, 6);
+            Assert.Equal(slot.Region.BottomMm, same.Region.BottomMm, 6);
+            Assert.Equal(slot.Region.WidthMm, same.Region.WidthMm, 6);
+            Assert.Equal(slot.Region.HeightMm, same.Region.HeightMm, 6);
+            Assert.Equal(SheetSlotPlacement.Manual, same.Placement);
+        }
+    }
+
+    /// <summary>
+    /// 「重新排版」 in the preview: every manual position is dropped and the template decides again
+    /// (spec 12.3).
+    /// </summary>
+    [Fact]
+    public void RearrangedPutsEveryManuallyMovedSlotBackWhereTheTemplateWouldHaveIt()
+    {
+        var template = SheetLayoutTemplate.Default;
+        var requests = new[] { Plan(), Legend("legend.summary", 60, 90) };
+
+        var automatic = SheetLayout.Arrange(template, requests);
+        var moved = automatic.WithSlotMovedTo("legend.summary", 120, 120);
+        Assert.True(moved.HasManualPositions);
+
+        var again = moved.Rearranged();
+
+        Assert.False(again.HasManualPositions);
+        Assert.Equal(automatic.Slot("legend.summary")!.Region, again.Slot("legend.summary")!.Region);
+        Assert.Equal(automatic.Slot("plan")!.Region, again.Slot("plan")!.Region);
+        Assert.True(again.CanBePlaced, again.Summary);
+    }
+
+    /// <summary>
+    /// A view Revit will not place does not become placeable because somebody pressed 「重新排版」:
+    /// what the adapter reported survives the rearrangement (spec 12.4).
+    /// </summary>
+    [Fact]
+    public void RearrangedKeepsWhatTheAdapterReported()
+    {
+        var reported = new SheetLayoutIssue(
+            SheetLayoutIssueKind.ViewNotPlaceable,
+            SheetLayoutIssueSeverity.Blocking,
+            new[] { "legend.summary" },
+            "「圖例」這個視圖無法放上圖紙。",
+            "請改用另一個視圖。");
+
+        var layout = SheetLayout
+            .Arrange(SheetLayoutTemplate.Default, new[] { Plan(), Legend("legend.summary") })
+            .WithReportedIssues(new[] { reported });
+
+        Assert.Same(reported, Assert.Single(layout.ReportedIssues));
+
+        var again = layout.Rearranged();
+
+        Assert.Same(reported, Assert.Single(again.ReportedIssues));
+        Assert.Same(reported, Assert.Single(again.IssuesOf(SheetLayoutIssueKind.ViewNotPlaceable)));
+        Assert.False(again.CanBePlaced);
+    }
+
+    /// <summary>
+    /// Rearranging twice does not stack the reported issues up: the preview's 「重新排版」 can be
+    /// pressed as often as the user likes.
+    /// </summary>
+    [Fact]
+    public void RearrangingTwiceDoesNotRepeatTheReportedIssues()
+    {
+        var reported = new SheetLayoutIssue(
+            SheetLayoutIssueKind.ViewAlreadyPlaced,
+            SheetLayoutIssueSeverity.Blocking,
+            new[] { "plan" },
+            "「檢討平面圖」已經在其他圖紙上。",
+            "請先把它從那張圖紙移除。");
+
+        var layout = SheetLayout
+            .Arrange(SheetLayoutTemplate.Default, new[] { Plan(), Legend("legend.summary") })
+            .WithReportedIssues(new[] { reported })
+            .Rearranged()
+            .Rearranged();
+
+        Assert.Single(layout.ReportedIssues);
+        Assert.Single(layout.IssuesOf(SheetLayoutIssueKind.ViewAlreadyPlaced));
+    }
 }

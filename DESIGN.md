@@ -103,7 +103,8 @@
 | 文字輸入、色彩選擇 | 同上的 `TextPromptWindow`、`ZoneColorPickerWindow` | 簡單輸入對話框 |
 | 檢討結果視窗 | `FireReview/FireReviewWindow.cs` | 前置檢查、進度／取消、檢討表、明細、覆寫、日誌；新工具的結果視窗以它為範本 |
 | 人工覆寫對話框 | `FireReview/FireReviewOverrideDialog.cs` | 覆寫原因與註解 |
-| 排版預覽 | `Article164LayoutPreviewWindow`、`Article164TitleBlockWindow` | 圖說排版、圖框與文字大小。視窗本身還沒抽成共用；排版與碰撞的邏輯已經在 §4.2 的 `Application/Documentation`，抽共用時視窗只負責顯示與拖曳，不要再自己算一套 |
+| 排版預覽視窗 | `Documentation/SheetLayoutPreviewWindow.cs` | 吃一個 `SheetLayout`（§4.2），畫出紙張、保留區與每個視埠，拖曳安排位置，隨拖曳列出重疊／超出邊界／放不下，並提供「重新排版」；有擋下的問題時「確定」停用。視窗只負責顯示與拖曳，位置與碰撞一律問 `SheetLayout`，不自己算一套。回傳 `Placements`（＝`SheetLayout.Regions`），呼叫端原樣交給 `SheetLayout.Arrange` 的人工位置就會做出使用者確認的那張圖。第 164 條圖說與防火檢討圖說製作共用 |
+| 圖框與文字大小 | `Article164TitleBlockWindow` | 選圖框族群類型與文字高度（第 164 條專用，尚未共用） |
 
 ### 4.2 Application／Domain
 
@@ -117,7 +118,7 @@
 | 前置檢查 | `ReviewReadiness`、`ReviewPreconditions` | 阻擋／提醒＋修正方式 |
 | 失效判定 | `ReviewStaleness`、`ReviewRunValidity`、`ReviewBaselineBuilder` | 模型或規則變動後標示需更新 |
 | 檢討視圖標示 | `ReviewMarkup`、`ReviewMarkupColors`、`Revit/Reviews/RevitReviewViewMarker` | 在專用視圖塗色、標示未符合；未符合的顏色（`#FF0000`）只定義在 `ReviewMarkupColors.Fail`，標示器與圖例共用 |
-| 圖說版面與碰撞 | `Application/Documentation/SheetRegion`、`SheetLayoutTemplate`、`SheetSlotRequest`、`ViewportSlot`、`SheetLayout`、`SheetLayoutIssue` | 紙張（公釐）、自動排版、保留人工位置、重新排版、重疊／超出邊界／放不下的可操作錯誤 |
+| 圖說版面與碰撞 | `Application/Documentation/SheetRegion`、`SheetLayoutTemplate`、`SheetSlotRequest`、`ViewportSlot`、`SheetLayout`、`SheetLayoutIssue` | 紙張（公釐）、自動排版、保留人工位置、重新排版、重疊／超出邊界／放不下的可操作錯誤。`SheetLayout.Regions` 是「這個排版的每個視埠在哪裡」，形狀就是 `Arrange` 吃的人工位置，所以排版可以原樣來回；`Rearranged()` 是「重新排版」（丟掉人工位置、保留 adapter 回報的問題）；`WithSlotMovedTo` 是拖曳一次 |
 | 圖說內容模型 | `Application/Documentation/ReviewSummaryRow`、`ReviewSummary`、`ReviewLegendModel`、`ReviewLegend`、`DocumentationSettings` | 摘要列（拒收不可追溯文字）、由 `ReviewTable` 建出的區劃檢討摘要與圖紙註記、四區圖例與所需紙張估算、由摘要與標示計畫填出圖例內容（Type 彙總、顏色說明、規則版本與執行狀態）、樣板設定 |
 | 圖例的逐行版面 | `Application/Documentation/ReviewLegendModel.Draw`、`LegendDrawing`、`LegendLinePlacement` | 圖例在紙上的逐行位置（公釐、以圖例自己的左下角為原點、Y 向上）＋色塊矩形，**同時**是 `SlotRequest` 保留的尺寸與 Adapter 要畫的幾何（兩邊各算一次必定對不上，溢出視埠且沒人回報）。一列的文字自帶換行時逐行拆開，與 `LegendContent` 的比對單位相同。任何「先預覽版面、後才真的畫」的內容都可沿用這個形式 |
 | 圖紙的圖框選擇 | `Application/Documentation/SheetTitleBlockChoice`、`SheetTitleBlockOption` | 設定指定的圖框找不到／只差大小寫／有數個同名／專案完全沒有圖框，四種情形各有明確警告且不悄悄替換；不阻擋圖紙建立。紙張尺寸與圖框保留區不在這裡，要成對交給 `SheetLayoutTemplate.WithPaper`／`WithReserved` |

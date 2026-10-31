@@ -521,7 +521,8 @@ namespace BuildingRegulationReview.Mcp.FireReview
                 "重跑會更新同一張圖紙與同一個圖例視圖，不會新增重複的。" +
                 "dryRun 預設為 true：照常計算並回傳完整報告，結束後整批復原，模型（含新建的圖例視圖與圖紙）完全不變；" +
                 "要真的寫進模型必須明確傳 dryRun=false。" +
-                "檢討結果已過期時只能 dryRun；未完成或沒有檢討紀錄時兩者都不行，理由在 report.headline。";
+                "檢討結果已過期時只能 dryRun；未完成或沒有檢討紀錄時兩者都不行，理由在 report.headline。" +
+                "placements 相當於面板的「排版預覽」：指定視埠中心位置，等於在預覽視窗裡把它拖到那裡。";
 
             public override JsonObject InputSchema => JsonSchema.Object(new JsonObject
             {
@@ -530,6 +531,21 @@ namespace BuildingRegulationReview.Mcp.FireReview
                     "只計算不留下任何變更（預設）。false 才會建立或更新圖例視圖與圖紙。", true),
                 ["relayout"] = JsonSchema.Boolean(
                     "視窗的「重新排版」勾選框：true 時圖紙上的視埠一律照圖框樣板重新擺放；false（預設）保留先前手動移動過的視埠位置。", false),
+                ["placements"] = JsonSchema.Array(
+                    JsonSchema.Object(
+                        new JsonObject
+                        {
+                            ["slotKey"] = JsonSchema.String(
+                                "視埠代號，就是 produced.layout.slots[].key：plan（檢討平面圖）、legend（圖例）、diagram（區劃單線圖）。"),
+                            ["centerXMm"] = JsonSchema.NullableNumber(
+                                "視埠中心離圖紙左下角的水平距離（公釐）。", 0),
+                            ["centerYMm"] = JsonSchema.NullableNumber(
+                                "視埠中心離圖紙左下角的垂直距離（公釐，向上為正）。", 0)
+                        },
+                        "slotKey", "centerXMm", "centerYMm"),
+                    "要指定位置的視埠。沒列到的視埠照原本的排版擺放。" +
+                    "先用 dryRun 跑一次，從 produced.layout 讀圖紙尺寸與每個視埠現在的位置與大小，再決定要放哪裡；" +
+                    "位置會套用在本次重新計算出來的視埠大小上，重疊與超出邊界照樣檢查，有擋下的問題就不會建立圖紙。"),
                 ["lineLimit"] = DocumentLineLimitSchema()
             });
 
@@ -548,10 +564,16 @@ namespace BuildingRegulationReview.Mcp.FireReview
 
                 var scan = Scan(document, package.PackageId, acceptRuleSetUpdate: false);
 
+                // placements 走的是面板「排版預覽」那條路：先試跑一次拿到排版（視埠大小只有算過才
+                // 知道），把代理給的中心點當成「在預覽視窗裡拖到這裡」套上去，再用這個排版真的跑。
+                // 試跑整批復原，所以這一步不會在模型留下東西。
+                var placements = Arrange(document, scan, mode, arguments);
+
                 // 這裡刻意不用基底的 WithDryRun：FireReviewDocumentModel.Produce 自己有一個外層
                 // TransactionGroup，dryRun 由它復原。外面再包一層只是多一個 group，而且圖例必須先
                 // commit 才能放上圖紙，那段邏輯只在 use case 裡成立。
-                var produced = FireReviewDocumentModel.TryProduce(document, scan, DocumentationSettings.Default, mode, dryRun);
+                var produced = FireReviewDocumentModel.TryProduce(
+                    document, scan, DocumentationSettings.Default, mode, dryRun, placements);
 
                 var report = DocumentationReport.Of(
                     produced.Blocked, produced.IsPreview, produced.Summary,
@@ -576,6 +598,53 @@ namespace BuildingRegulationReview.Mcp.FireReview
                 return McpToolResult.Success(result,
                     (dryRun ? "〔試跑，已復原〕" : string.Empty) + report.Headline);
             }
+
+            /// <summary>
+            /// 代理指定的視埠位置，換成 use case 吃的排版。null 表示沒有指定，照原本的排版走。
+            /// </summary>
+            /// <remarks>
+            /// 位置是「移動」而不是「整塊」：視埠多大由本次計算決定（圖例有幾列只有畫過才知道），
+            /// 代理只決定中心點，和在預覽視窗裡拖曳一樣（<see cref="SheetLayout.WithSlotMovedTo"/>）。
+            /// </remarks>
+            private IReadOnlyDictionary<string, SheetRegion> Arrange(
+                Document document,
+                FireReviewScan scan,
+                SheetLayoutMode mode,
+                McpToolArguments arguments)
+            {
+                var requested = arguments.OptionalArray("placements");
+                if (requested == null || requested.Count == 0) return null;
+
+                var trial = FireReviewDocumentModel.TryProduce(
+                    document, scan, DocumentationSettings.Default, mode, dryRun: true);
+
+                if (trial.Blocked != null)
+                    throw new McpToolException("無法指定視埠位置，因為這個工作包目前做不出圖說：" + trial.Blocked);
+                if (trial.Layout == null)
+                    throw new McpToolException("無法指定視埠位置，因為這次沒有任何可以放上圖紙的視圖。");
+
+                var layout = trial.Layout;
+                foreach (var item in requested)
+                {
+                    var placement = McpToolArguments.Of(item, "placements");
+                    var slotKey = placement.RequireString("slotKey");
+                    var centerXMm = Millimeters(placement, "centerXMm", slotKey);
+                    var centerYMm = Millimeters(placement, "centerYMm", slotKey);
+
+                    if (layout.Slot(slotKey) == null)
+                        throw new McpToolException(
+                            $"這次的圖紙上沒有「{slotKey}」這個視埠；可以放的是：" +
+                            string.Join("、", layout.Slots.Select(slot => slot.Key + "（" + slot.Label + "）")) + "。");
+
+                    layout = layout.WithSlotMovedTo(slotKey, centerXMm, centerYMm);
+                }
+
+                return layout.Regions;
+            }
+
+            private static double Millimeters(McpToolArguments placement, string name, string slotKey) =>
+                placement.OptionalNumber(name, 0)
+                ?? throw new McpToolException($"「{slotKey}」的 {name} 必須是不小於 0 的數字（公釐）。");
         }
 
         private sealed class DocumentOutputTool : RevitMcpTool

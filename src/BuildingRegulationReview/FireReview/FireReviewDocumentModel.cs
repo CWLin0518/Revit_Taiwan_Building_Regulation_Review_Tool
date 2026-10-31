@@ -100,11 +100,12 @@ namespace BuildingRegulationReview.FireReview
             FireReviewScan scan,
             DocumentationSettings settings,
             SheetLayoutMode mode = SheetLayoutMode.KeepManualPositions,
-            bool dryRun = false)
+            bool dryRun = false,
+            IReadOnlyDictionary<string, SheetRegion> placements = null)
         {
             try
             {
-                return Produce(document, scan, settings, mode, dryRun);
+                return Produce(document, scan, settings, mode, dryRun, placements);
             }
             catch (Exception exception)
             {
@@ -133,12 +134,20 @@ namespace BuildingRegulationReview.FireReview
         /// Builds everything, reports it, and leaves the model exactly as it was. The only way to
         /// document a 過期 result, and what the layout preview and the MCP verification run use.
         /// </param>
+        /// <param name="placements">
+        /// Where the user put each viewport in 排版預覽, keyed by <see cref="ReviewSheetSlots"/>
+        /// (<see cref="SheetLayout.Regions"/>). Every slot it names is placed there, so the sheet is
+        /// the arrangement that was confirmed; <paramref name="mode"/> then has nothing left to
+        /// decide, because the preview was itself produced under it. Null for a run nobody arranged
+        /// by hand, which is every MCP run and 產生圖說 straight from the window.
+        /// </param>
         public static FireReviewDocumentResult Produce(
             Document document,
             FireReviewScan scan,
             DocumentationSettings settings,
             SheetLayoutMode mode = SheetLayoutMode.KeepManualPositions,
-            bool dryRun = false)
+            bool dryRun = false,
+            IReadOnlyDictionary<string, SheetRegion> placements = null)
         {
             if (document == null) throw new ArgumentNullException(nameof(document));
             if (scan == null) throw new ArgumentNullException(nameof(scan));
@@ -227,7 +236,18 @@ namespace BuildingRegulationReview.FireReview
                     var viewUniqueIds = views.ToDictionary(pair => pair.Key, pair => pair.Value.UniqueId, StringComparer.Ordinal);
 
                     var readback = sheetWriter.Read(package, viewsBySlotKey, notes);
-                    var layout = SheetLayout.Arrange(template, Requests(views, legendModel, settings), readback.ManualRegions, mode);
+
+                    // An arrangement the user confirmed in 排版預覽 replaces both the positions read
+                    // back off the sheet and the mode: it was produced under that mode, and
+                    // 「重新排版」 inside the preview has already had its say. Every slot it names is
+                    // therefore a manual position, which is the one reading under which the sheet
+                    // comes out as the window drew it.
+                    var arranged = placements != null && placements.Count > 0;
+                    var layout = SheetLayout.Arrange(
+                        template,
+                        Requests(views, legendModel, settings),
+                        arranged ? placements : readback.ManualRegions,
+                        arranged ? SheetLayoutMode.KeepManualPositions : mode);
                     layout = layout.WithReportedIssues(sheetWriter.Inspect(layout, viewsBySlotKey, readback));
                     result.Layout = layout;
 

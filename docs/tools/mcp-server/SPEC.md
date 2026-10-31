@@ -23,7 +23,7 @@
 | 共通 | — | `revit_status` | ✅ |
 | `fire-review` | 開始檢討、看結果 | `fire_review_list_packages`、`_check`、`_run`、`_get_results`、`_describe_result` | ✅ |
 | `fire-review` | 參數批次設定 | `fire_review_scan_parameters`、`fire_review_set_parameters` | ✅ |
-| `fire-review` | 圖說製作 | `fire_review_document_check`、`_document_run`、`_document_get_output` | ✅（待實機驗證） |
+| `fire-review` | 圖說製作（含「排版預覽」的視埠位置：`_document_run` 的 `placements`） | `fire_review_document_check`、`_document_run`、`_document_get_output` | ✅（待實機驗證） |
 | `fire-review` | 參數一鍵建立 | — | ⏳ 待補（先做預覽／dryRun 版） |
 | `fire-review` | 區劃設定 | — | ⏳ 待補（來源樓層平面改為參數） |
 | `fire-review` | 區劃編輯器 | — | ⏳ 只規劃「讀取區劃」與 headless 寫回 |

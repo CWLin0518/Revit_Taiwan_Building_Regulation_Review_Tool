@@ -76,6 +76,20 @@ public sealed class SheetLayout
     /// </summary>
     public bool CanBePlaced => !Issues.Any(issue => issue.IsBlocking);
 
+    /// <summary>
+    /// What only the adapter could find out, kept so a layout can be arranged again without losing
+    /// it: a view Revit will not place does not become placeable because the user dragged a box.
+    /// </summary>
+    public IReadOnlyList<SheetLayoutIssue> ReportedIssues => _reported;
+
+    /// <summary>
+    /// Where every slot ended up, keyed by slot — the shape <see cref="Arrange"/> takes its manual
+    /// positions in, so a layout the user has arranged can be handed back to it and come out
+    /// unchanged. This is what the preview window returns and what the run is then built from.
+    /// </summary>
+    public IReadOnlyDictionary<string, SheetRegion> Regions => new ReadOnlyDictionary<string, SheetRegion>(
+        Slots.ToDictionary(slot => slot.Key, slot => slot.Region, StringComparer.Ordinal));
+
     public ViewportSlot? Slot(string? key) =>
         key is not null && _byKey.TryGetValue(key.Trim(), out var slot) ? slot : null;
 
@@ -113,6 +127,21 @@ public sealed class SheetLayout
             Slots.Select(slot => ReferenceEquals(slot, target) ? slot.MovedTo(centerXMm, centerYMm) : slot),
             _reported);
     }
+
+    /// <summary>
+    /// The same sheet with every slot put back where the template would have it — 「重新排版」 as the
+    /// preview window offers it (spec 12.3), without going back to Revit for a second reading.
+    /// </summary>
+    /// <remarks>
+    /// What the adapter reported is kept: dragging a box, or giving up on the dragging, does not
+    /// make a view placeable or take it off the sheet it is already on. What is dropped is every
+    /// manual position, which is what「重新排版」means.
+    /// </remarks>
+    public SheetLayout Rearranged() => Arrange(
+        Template,
+        Slots.Select(slot => slot.Request),
+        null,
+        SheetLayoutMode.Relayout).WithReportedIssues(_reported);
 
     /// <summary>
     /// The same layout carrying what only the adapter could find out: a view Revit will not place,

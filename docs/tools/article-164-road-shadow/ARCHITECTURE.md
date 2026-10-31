@@ -18,7 +18,7 @@
 | `Article164DrawingCommand` | 驗證結果並協調圖說流程 |
 | `Article164DrawingExternalEventHandler` | 從 Dockable Pane 進入圖說製作 |
 | `Article164TitleBlockWindow` | 選擇圖框與圖例文字大小 |
-| `Article164LayoutPreviewWindow` | 預覽並調整圖面配置 |
+| `Documentation/SheetLayoutPreviewWindow` | 預覽並調整圖面配置（共用視窗，DESIGN.md §4.1）。本工具把圖框量到的紙張與平面圖／圖例的估計大小換成公釐，組成一個 `SheetLayout`（兩個視埠都當人工位置，所以預覽一打開就是本工具原本的左右配置），拖曳結果用 `Placements` 讀回公釐再換成英呎。沒有留白、沒有保留區：`GetTitleBlockBounds` 量到的是圖框整體範圍，API 沒有說哪一條是圖框文字區 |
 | `Article164DrawingBuilder` | 建立 Sheet、圖例、文字與 Viewport |
 
 ## 2. 結果資料與生命週期
