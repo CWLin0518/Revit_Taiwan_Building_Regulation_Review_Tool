@@ -62,7 +62,7 @@ MCP 工具只是薄殼，做三件事：讀參數、呼叫 use case、把結果�
 | 明細 | `ReviewEntryReport.Describe` | `fire_review_describe_result` → 同左 |
 | 批次設定 | 面板 → `FireReviewParameterDraft` → `RevitFireReviewParameterWriter` | `fire_review_set_parameters` → 同左 |
 | 圖說能不能產生 | `FireReviewDocumentWindow.RequestScan` → `FireReviewDocumentModel.Read` | `fire_review_document_check` → 同左 |
-| 圖說設定（八個欄位） | `FireReviewDocumentWindow` 的「圖說設定」`Expander`（`DocumentationSettingsEditor`） | `fire_review_document_check`／`_document_run` 的八個同名參數 → 同一個 `DocumentationSettings` |
+| 圖說設定（十個欄位） | `FireReviewDocumentWindow` 的「圖說設定」`Expander`（`DocumentationSettingsEditor`） | `fire_review_document_check`／`_document_run` 的十個同名參數 → 同一個 `DocumentationSettings` |
 | 圖框與圖例樣板的候選清單 | 「圖說設定」的兩個下拉 ← `FireReviewDocumentModel.ReadChoices` | `fire_review_document_check` 的 `choices` → 同左 |
 | 產生圖說 | `FireReviewDocumentWindow` 的「預覽」／「產生圖說」 → `FireReviewDocumentModel.TryProduce` | `fire_review_document_run` → 同左 |
 | 排版（視埠位置） | `FireReviewDocumentWindow` 的「排版預覽」 → `SheetLayoutPreviewWindow` 拖曳 → `TryProduce(placements:…)` | `fire_review_document_run` 的 `placements`（`slotKey` ＋中心點公釐）→ 同左 |
@@ -209,7 +209,7 @@ HTTP 200 application/json
 
 三個工具的 `lineLimit` 傳 **0** 表示「只要行數不要內容」：每一塊回空的 `lines` 與 `truncated=true`，`lineCount` 照樣說出全部有幾行，用來先看報告有多大。
 
-`fire_review_document_check` 與 `_document_run` 的**圖說設定參數**是面板「圖說設定」那一組欄位的代理版，兩個工具開的是同一組八個，全部可省略（省略就是 `DocumentationSettings` 的預設值）：`textHeightMm`（0.5～20，預設 2.5）、`areaDecimals`（0～4，預設 2）、`sheetNumberPrefix`（不可空白，預設 `FR`）、`legendMaxWidthMm`（40～2000 或 null＝依圖框樣板側欄）、`maxRowLines`（0＝不限行數，最多 20）、`titleBlockTypeName`、`legendTemplateName`（兩者 null＝由專案決定／不套用）、`includeSingleLineDiagram`（預設 true）。
+`fire_review_document_check` 與 `_document_run` 的**圖說設定參數**是面板「圖說設定」那一組欄位的代理版，兩個工具開的是同一組十個，全部可省略（省略就是 `DocumentationSettings` 的預設值）：`textHeightMm`（0.5～20，預設 2.5）、`areaDecimals`（0～4，預設 2）、`sheetNumberPrefix`（不可空白，預設 `FR`）、`legendMaxWidthMm`（40～2000 或 null＝依圖框樣板側欄）、`maxRowLines`（0＝不限行數，最多 20）、`titleBlockTypeName`、`legendTemplateName`（兩者 null＝由專案決定／不套用）、`includeSingleLineDiagram`（預設 true）、`paperWidthMm`／`paperHeightMm`（50～2000，預設 A1 的 841／594；**圖框讀得出圖紙寬高時以圖框量到的為準**，讀不出來才用這兩個值並在註記裡說明——見 fire-review ARCHITECTURE §6.2.16）。
 
 兩個名稱型參數要填什麼，從 `fire_review_document_check` 的 `choices` 讀：`titleBlockTypeNames` 是專案裡的圖框，拼法是「家族名 : 類型名」；`legendTemplateNames` 已經排除套不到本專案圖例的樣板（`legendHost` 說明圖例會建在圖例視圖還是繪圖視圖）。指定了但專案裡找不到時**不會悄悄換成別的**，會照常產生並在註記裡說明。回傳的 `settings` 是本次實際用的設定，其中 `legendWidthLimitMm` 是沒傳 `legendMaxWidthMm` 時圖例實際被排到多寬的唯一答案。
 

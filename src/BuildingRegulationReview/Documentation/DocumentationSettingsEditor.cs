@@ -11,7 +11,7 @@ using BuildingRegulationReview.Application.Reviews;
 namespace BuildingRegulationReview.Documentation
 {
     /// <summary>
-    /// 圖說設定 (spec 12.3「內容可由配置檔定義」): the eight <see cref="DocumentationSettings"/> fields
+    /// 圖說設定 (spec 12.3「內容可由配置檔定義」): the ten <see cref="DocumentationSettings"/> fields
     /// a user may set, as one collapsed <see cref="Expander"/> that any tool laying out a sheet can
     /// drop into its window (DESIGN.md §4.1).
     /// </summary>
@@ -31,7 +31,7 @@ namespace BuildingRegulationReview.Documentation
     /// </para>
     /// <para>
     /// Collapsed by default because the defaults are the answer for most sheets and an open panel of
-    /// eight fields would push the verdict and the report off the top of the window.
+    /// ten fields would push the verdict and the report off the top of the window.
     /// </para>
     /// </remarks>
     internal sealed class DocumentationSettingsEditor : Expander
@@ -44,11 +44,13 @@ namespace BuildingRegulationReview.Documentation
         private static readonly Brush MutedBrush = ReviewBrushes.Muted;
 
         /// <summary>
-        /// The paper template of whatever <see cref="Show"/> was last given, carried through
-        /// <see cref="TryBuild"/>. No field edits it — there is none for the paper — and that is
-        /// precisely why it has to be remembered rather than left out: a caller that showed settings
-        /// on another paper would otherwise get A1 back from the first button press, and the default
-        /// width limit is read off this template (<c>DocumentationSettings.LegendWidthLimitMm</c>).
+        /// The layout template of whatever <see cref="Show"/> was last given, carried through
+        /// <see cref="TryBuild"/> with the paper the two paper fields ask for
+        /// (<see cref="SheetLayoutTemplate.WithChosenPaper"/>). The paper is the only part of it a
+        /// field edits; the margins, the gap, the plan column fraction and the title block's
+        /// reserved strip have no field and would otherwise be lost on the first button press — and
+        /// the default legend width limit is read off this template
+        /// (<c>DocumentationSettings.LegendWidthLimitMm</c>).
         /// </summary>
         private SheetLayoutTemplate _layout;
 
@@ -63,6 +65,12 @@ namespace BuildingRegulationReview.Documentation
 
         private readonly TextBox _legendMaxWidth = Entry(
             "圖例印在紙上最多多寬（公釐）。留空表示用圖框樣板在平面圖旁邊留下的欄寬。");
+
+        private readonly TextBox _paperWidth = Entry(
+            "排版用的紙張寬度（公釐）。圖框量得出圖紙尺寸時以圖框為準，量不出來時用這個值排版。");
+
+        private readonly TextBox _paperHeight = Entry(
+            "排版用的紙張高度（公釐）。圖框量得出圖紙尺寸時以圖框為準，量不出來時用這個值排版。");
 
         private readonly TextBox _maxRowLines = Entry(
             "圖例每一列最多印幾行，超出的部分以「…（詳見檢討表）」代替。0 表示不限行數、整段印完（預設）。");
@@ -108,7 +116,7 @@ namespace BuildingRegulationReview.Documentation
             _fields.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             _fields.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             _fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            for (var row = 0; row < 4; row++)
+            for (var row = 0; row < 5; row++)
                 _fields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             Place(0, 0, "文字高度（mm）", _textHeight);
@@ -117,9 +125,11 @@ namespace BuildingRegulationReview.Documentation
             Place(1, 2, "圖例寬度上限（mm）", _legendMaxWidth);
             Place(2, 0, "圖框", _titleBlock);
             Place(2, 2, "圖例樣板", _legendTemplate);
-            Place(3, 0, "每列最多行數", _maxRowLines);
+            Place(3, 0, "紙張寬度（mm）", _paperWidth);
+            Place(3, 2, "紙張高度（mm）", _paperHeight);
+            Place(4, 0, "每列最多行數", _maxRowLines);
 
-            Grid.SetRow(_includeDiagram, 3);
+            Grid.SetRow(_includeDiagram, 4);
             Grid.SetColumn(_includeDiagram, 2);
             Grid.SetColumnSpan(_includeDiagram, 2);
             _fields.Children.Add(_includeDiagram);
@@ -145,6 +155,8 @@ namespace BuildingRegulationReview.Documentation
             if (settings == null) throw new ArgumentNullException(nameof(settings));
 
             _layout = settings.Layout;
+            _paperWidth.Text = settings.Layout.PaperWidthMm.ToString("0.##", CultureInfo.InvariantCulture);
+            _paperHeight.Text = settings.Layout.PaperHeightMm.ToString("0.##", CultureInfo.InvariantCulture);
             _textHeight.Text = settings.TextHeightMm.ToString("0.##", CultureInfo.InvariantCulture);
             _areaDecimals.Text = settings.AreaDecimals.ToString(CultureInfo.InvariantCulture);
             _sheetNumberPrefix.Text = settings.SheetNumberPrefix;
@@ -227,6 +239,16 @@ namespace BuildingRegulationReview.Documentation
                     out var maxRowLines, out error))
                 return false;
 
+            if (!Number(_paperWidth, "紙張寬度",
+                    SheetLayoutTemplate.MinPaperMm, SheetLayoutTemplate.MaxPaperMm,
+                    "公釐", out var paperWidthMm, out error))
+                return false;
+
+            if (!Number(_paperHeight, "紙張高度",
+                    SheetLayoutTemplate.MinPaperMm, SheetLayoutTemplate.MaxPaperMm,
+                    "公釐", out var paperHeightMm, out error))
+                return false;
+
             double? legendMaxWidthMm = null;
             if (!string.IsNullOrWhiteSpace(_legendMaxWidth.Text))
             {
@@ -246,8 +268,11 @@ namespace BuildingRegulationReview.Documentation
 
             try
             {
+                // The paper goes on through WithChosenPaper, never a new template: it carries the
+                // title block's reserved strip onto the chosen paper, and WithPaper alone would
+                // drop it and lay the content over the title block (SheetLayoutTemplate).
                 settings = new DocumentationSettings(
-                    layout: _layout,
+                    layout: _layout.WithChosenPaper(paperWidthMm, paperHeightMm),
                     textHeightMm: textHeightMm,
                     areaDecimals: areaDecimals,
                     titleBlockTypeName: Selected(_titleBlock),

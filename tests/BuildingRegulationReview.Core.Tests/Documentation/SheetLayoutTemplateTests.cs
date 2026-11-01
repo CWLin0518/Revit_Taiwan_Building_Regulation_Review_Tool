@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using BuildingRegulationReview.Application.Documentation;
 using Xunit;
@@ -201,5 +202,93 @@ public sealed class SheetLayoutTemplateTests
 
         Assert.Equal(template.SideColumnWidthMm, layout.Slot("legend")!.Region.WidthMm, 6);
         Assert.True(template.SideColumnWidthMm < template.ContentRegion.WidthMm);
+    }
+
+    // ---- 使用者自己填的紙張 (C-27) -------------------------------------------------------------
+    //
+    // The paper a user types into the panel's 紙張寬度／紙張高度 fields, or passes as paperWidthMm／
+    // paperHeightMm. It is the paper the layout falls back to when the project's title block has no
+    // readable 圖紙寬度／圖紙高度 — which is this project's normal case, not an exception — so it has to
+    // reach the layout the same way a measured one does.
+
+    [Fact]
+    public void Paper_a_user_asks_for_brings_the_title_block_strip_along()
+    {
+        // The whole reason WithPaper is not called directly: on A3 the strip still has to hug the
+        // right-hand edge, or the content is laid out over the title block.
+        var a3 = SheetLayoutTemplate.Default.WithChosenPaper(420, 297);
+
+        Assert.Equal(420, a3.PaperWidthMm);
+        Assert.Equal(297, a3.PaperHeightMm);
+
+        var strip = Assert.Single(a3.ReservedRegions);
+        Assert.Equal(SheetLayoutTemplate.DefaultTitleBlockStripMm, strip.WidthMm);
+        Assert.Equal(420, strip.RightMm);
+        Assert.Equal(297, strip.HeightMm);
+
+        // And the content region is the A3 one, not A1's: this is what C-28 was about — a plan slot
+        // 574 mm tall on paper only 297 mm tall, reported as fitting.
+        Assert.True(a3.ContentRegion.HeightMm < 297);
+        Assert.True(a3.ContentRegion.HeightMm > 0);
+    }
+
+    [Fact]
+    public void Asking_for_the_paper_it_is_already_on_changes_nothing()
+    {
+        var a1 = SheetLayoutTemplate.Default;
+
+        Assert.Same(a1, a1.WithChosenPaper(SheetLayoutTemplate.A1WidthMm, SheetLayoutTemplate.A1HeightMm));
+    }
+
+    [Theory]
+    [InlineData(49.9, 297)]
+    [InlineData(420, 49.9)]
+    [InlineData(2000.1, 297)]
+    [InlineData(420, 2000.1)]
+    [InlineData(0, 297)]
+    [InlineData(-420, 297)]
+    [InlineData(double.NaN, 297)]
+    [InlineData(420, double.NaN)]
+    public void A_paper_size_outside_the_range_it_declares_is_refused(double widthMm, double heightMm)
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => SheetLayoutTemplate.Default.WithChosenPaper(widthMm, heightMm));
+    }
+
+    [Fact]
+    public void The_paper_range_it_declares_is_the_range_it_accepts()
+    {
+        // The panel's field and the MCP schema both state these two numbers. A bound that is
+        // declared and not honoured is worse than no bound: the user is told 50 and refused at 50.
+        var smallest = SheetLayoutTemplate.Default.WithChosenPaper(
+            SheetLayoutTemplate.MinPaperMm, SheetLayoutTemplate.MinPaperMm);
+        var largest = SheetLayoutTemplate.Default.WithChosenPaper(
+            SheetLayoutTemplate.MaxPaperMm, SheetLayoutTemplate.MaxPaperMm);
+
+        Assert.Equal(SheetLayoutTemplate.MinPaperMm, smallest.PaperWidthMm);
+        Assert.Equal(SheetLayoutTemplate.MaxPaperMm, largest.PaperHeightMm);
+    }
+
+    [Fact]
+    public void The_rest_of_the_settings_survive_a_paper_a_user_asked_for()
+    {
+        var template = new SheetLayoutTemplate(
+            SheetLayoutTemplate.A1WidthMm,
+            SheetLayoutTemplate.A1HeightMm,
+            marginMm: 15,
+            gapMm: 12,
+            planWidthFraction: 0.7,
+            reservedRegions: new[] { SheetLayoutTemplate.RightEdgeStrip(SheetLayoutTemplate.A1WidthMm, SheetLayoutTemplate.A1HeightMm, 200) },
+            minSlotWidthMm: 50,
+            minSlotHeightMm: 30);
+
+        var chosen = template.WithChosenPaper(A0WidthMm, A0HeightMm);
+
+        Assert.Equal(15, chosen.MarginMm);
+        Assert.Equal(12, chosen.GapMm);
+        Assert.Equal(0.7, chosen.PlanWidthFraction);
+        Assert.Equal(50, chosen.MinSlotWidthMm);
+        Assert.Equal(30, chosen.MinSlotHeightMm);
+        Assert.Equal(200, chosen.ReservedRegions.Single().WidthMm);
     }
 }

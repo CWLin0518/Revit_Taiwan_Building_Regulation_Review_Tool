@@ -63,7 +63,7 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | 類別 | 檔案 | 責任 |
 | --- | --- | --- |
 | `SheetRegion` | `SheetRegion.cs` | 圖紙上的矩形（公釐，原點在圖紙左下、Y 向上）；重疊、包含、交集、扣除邊緣帶 |
-| `SheetLayoutTemplate` | `SheetLayoutTemplate.cs` | 樣板設定：紙張、留白、間距、平面圖欄寬比例、圖框保留區、最小可讀尺寸；`ContentRegion`、`SideColumnWidthMm`（非平面圖那一欄的寬度，`Arrange` 與圖例寬度上限共用同一個定義）、`Resolve` |
+| `SheetLayoutTemplate` | `SheetLayoutTemplate.cs` | 樣板設定：紙張、留白、間距、平面圖欄寬比例、圖框保留區、最小可讀尺寸；`ContentRegion`、`SideColumnWidthMm`（非平面圖那一欄的寬度，`Arrange` 與圖例寬度上限共用同一個定義）、`Resolve`；換紙張走 `WithMeasuredPaper`（圖框量到的）或 `WithChosenPaper`（使用者填的，範圍 `MinPaperMm`～`MaxPaperMm`，§6.2.16），兩者都把保留區重新貼齊邊界 |
 | `SheetSlotRequest`、`ViewportSlot` | `ViewportSlot.cs` | 一個視埠要什麼（key、種類、最小尺寸、是否選填）與拿到哪塊紙（自動／人工位置） |
 | `SheetLayoutIssue` | `SheetLayoutIssue.cs` | SPEC §12.4 的可操作錯誤：重疊、超出邊界、壓到圖框、放不下、沒有可排版空間、不可放置、已在其他圖紙 |
 | `SheetLayout` | `SheetLayout.cs` | `Arrange`（排版）、`WithSlotMovedTo`（預覽拖曳）、`WithReportedIssues`（Revit 才知道的問題）、`CanBePlaced` |
@@ -93,9 +93,9 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `FireReviewDocumentModel`、`FireReviewDocumentResult` | `src/BuildingRegulationReview/FireReview/FireReviewDocumentModel.cs` | 圖說的 use case（外掛專案，吃 `Document`、不碰 WPF）：`Read`（能不能出圖，不開交易）、`ReadChoices`（圖框與圖例樣板的候選清單，單一讀取點，§6.2.13）、`Produce`／`TryProduce`（外層 `TransactionGroup` 底下建圖例→量紙張→讀回圖紙→排版→組裝→回寫工作包，`dryRun` 整批復原）（P4-T05，§6.2.8） |
 | `DocumentationReport`、`DocumentationReportSection` | `DocumentationReport.cs` | 一次圖說製作給人看的樣子：一行標題＋六塊（模型變更／檢討摘要／圖紙排版／註記／需人工處理／逐項結果）。面板項目與 MCP 工具共用；被擋的理由優先於圖紙摘要，同一句話只出現一次但只有一個階段知道的話一定出現（P4-T05，§6.2.9） |
 | `FireReviewDocumentWindow`、`FireReviewDocumentCommand`、`ReviewPackagePicker` | `src/BuildingRegulationReview/FireReview/`、`src/BuildingRegulationReview/FireReviewDocumentCommand.cs` | 面板項目「圖說製作」：無模式視窗（掃描／預覽／產生都經一個 `ExternalEvent`）、面板進入點、三個面板項目共用的套件選擇流程（P4-T05，§6.2.9）；視窗嵌一個 `DocumentationSettingsEditor`，按鈕按下時才讀欄位、掃描時順便填下拉清單（§6.2.13） |
-| `DocumentCheckTool`、`DocumentRunTool`、`DocumentOutputTool`、`FireReviewDocumentJson` | `src/BuildingRegulationReview/Mcp/FireReview/FireReviewMcpTools.cs`、`FireReviewDocumentJson.cs` | 圖說的三個 MCP 工具（`fire_review_document_check`／`_run`／`_get_output`）與它們的 JSON：包的是面板按下去呼叫的同一段 use case 與同一份 `DocumentationReport` 用字，只多加 UniqueId、毫米與筆數（P4-T05，§6.2.10）；`_check` 與 `_run` 開同樣八個圖說設定參數（`AddDocumentSettingsSchema`／`DocumentSettings` 共用一份），`_check` 另回傳 `choices`（§6.2.13） |
+| `DocumentCheckTool`、`DocumentRunTool`、`DocumentOutputTool`、`FireReviewDocumentJson` | `src/BuildingRegulationReview/Mcp/FireReview/FireReviewMcpTools.cs`、`FireReviewDocumentJson.cs` | 圖說的三個 MCP 工具（`fire_review_document_check`／`_run`／`_get_output`）與它們的 JSON：包的是面板按下去呼叫的同一段 use case 與同一份 `DocumentationReport` 用字，只多加 UniqueId、毫米與筆數（P4-T05，§6.2.10）；`_check` 與 `_run` 開同樣十個圖說設定參數（`AddDocumentSettingsSchema`／`DocumentSettings` 共用一份），`_check` 另回傳 `choices`（§6.2.13、§6.2.16） |
 | `SheetLayoutPreviewWindow` | `src/BuildingRegulationReview/Documentation/SheetLayoutPreviewWindow.cs` | 共用的排版預覽視窗（DESIGN §4.1）：畫紙張、保留區與每個視埠，拖曳安排位置，隨拖曳列出重疊／超出邊界／放不下，「重新排版」，有擋下的問題時不讓確定。只顯示與拖曳，位置與碰撞一律問 `SheetLayout`（P4-T05，§6.2.11） |
-| `DocumentationSettingsEditor` | `src/BuildingRegulationReview/Documentation/DocumentationSettingsEditor.cs` | 共用的「圖說設定」`Expander`（DESIGN §4.1，預設收合）：八個 `DocumentationSettings` 欄位、以宣告的範圍常數做中文範圍檢查（`TryBuild`／`BuildOrDefault`）、下拉清單由呼叫端在 API context 讀好的 `DocumentationChoices` 填（`ShowChoices`）。自己不讀模型（P4-T05，§6.2.13） |
+| `DocumentationSettingsEditor` | `src/BuildingRegulationReview/Documentation/DocumentationSettingsEditor.cs` | 共用的「圖說設定」`Expander`（DESIGN §4.1，預設收合）：十個 `DocumentationSettings` 欄位（含紙張寬高，§6.2.16）、以宣告的範圍常數做中文範圍檢查（`TryBuild`／`BuildOrDefault`）、下拉清單由呼叫端在 API context 讀好的 `DocumentationChoices` 填（`ShowChoices`）。自己不讀模型（P4-T05，§6.2.13） |
 
 檔案欄的相對路徑以 `src/BuildingRegulationReview.Application/Documentation/` 為基準；標 `Revit/` 開頭的兩個
 類別在 Revit Adapter 專案（`src/BuildingRegulationReview.Revit/Documentation/`），是這一節唯一參考 Revit API 的程式。
@@ -560,7 +560,8 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   「沒有套件時該先做什麼」由呼叫端傳（驗證清單 C-12），行為則統一：Area Plan 已被刪除的套件排除並
   說明、只有一個就不問、完全沒有就給一句指向前一步的訊息。編輯器與檢討兩個既有呼叫端一併改用它，
   編輯器的標籤因此也會退用來源樓層平面名稱（原本只會退成 GUID）。
-- **欄位 UI 後來補上**（2026-11-01，見 §6.2.13）：八個 `DocumentationSettings` 欄位做在共用的
+- **欄位 UI 後來補上**（2026-11-01，見 §6.2.13；紙張寬高是同日補的第九、第十個，§6.2.16）：
+  十個 `DocumentationSettings` 欄位做在共用的
   `DocumentationSettingsEditor`（「圖說設定」`Expander`，預設收合），按鈕按下時才讀；視窗本身不保存
   任何設定。另有「重新排版」勾選框（`SheetLayoutMode`），視埠位置由「排版預覽」按鈕負責（§6.2.11）。
 
@@ -792,6 +793,41 @@ left −1728）。三組**中心點分毫不差**，所以寫入端沒有 bug，
   `AssembleSheet`（圖紙階段：排版、計畫、組裝、工作包紀錄），交易群組的編排留在 `Produce`。
   `AssembleSheet` 的圖例產出**從 `result` 上讀**而不是再拆成參數（否則是 11 個參數，比原本更難讀）；
   唯一不能從 `result` 讀的是工作包，因為這個方法自己會在最後換掉它。
+
+#### 6.2.16 使用者自己填的紙張尺寸（C-27，2026-11-01）
+
+同一輪 V-38 實機驗證發現的第二個問題：圖框量不出紙張尺寸時，`RevitTitleBlockCatalog.Unmeasured`
+退回圖說設定的紙張（樣板預設的 A1，841 × 594）並建議「請在圖說設定中改成正確的紙張尺寸」，
+**但那個動作做不到**——「圖說設定」的欄位裡沒有紙張，MCP 也沒有紙張參數。
+**本專案 A0、A3 兩個圖框都讀不出 `SHEET_WIDTH`／`SHEET_HEIGHT`，所以這條 fallback 是常態路徑，不是例外。**
+
+- **修法是補欄位與參數，不是改掉那句建議**。退回設定的紙張並說出退回到幾乘幾，是對的行為；
+  錯的是使用者被指向一個不存在的欄位。所以 `Unmeasured` 的文字與邏輯一個字都沒改。
+- **圖框量得出來時仍然以圖框為準**。欄位是 fallback 的值，不是覆寫：量測是關於這個專案的事實，
+  欄位是使用者的猜測，事實優先（`RevitTitleBlockCatalog.Measure` 的順序沒變）。
+  兩個欄位的 ToolTip 與兩個 MCP 參數的說明都明講這個先後順序。
+- **換紙張一定走 `SheetLayoutTemplate.WithChosenPaper`，不可以自己 new 一個樣板**，
+  也不可以只呼叫 `WithPaper`：`WithPaper` 會把圖框保留區丟掉，內容就排到標題欄上
+  （§6.2.3、§6.2.5）。`WithChosenPaper` ＝ 範圍檢查 ＋ `WithMeasuredPaper`，保留區跟著重新貼齊邊界。
+- **「量到的」與「填進去的」是兩種不同的數字，所以是兩個方法**。量測是事實，照收；
+  填進去的是欄位，5 mm 的紙是打錯字而不是一種排版。範圍（`MinPaperMm` 50、`MaxPaperMm` 2000）
+  宣告在 `SheetLayoutTemplate` 上——面板欄位與 MCP schema 都讀同一組常數，Core 測試才驗得到
+  「宣告的範圍就是接受的範圍」。**刻意不加進建構式**：建構式要能承接圖框量出來的任何尺寸，
+  量到一個不像紙的尺寸由讀它的地方退回設定並說明（`Measure` 已經如此），不是在這裡拋例外。
+- **面板只有紙張寬、紙張高兩個欄位，`SheetLayoutTemplate` 其餘六項仍然只有程式改得動**
+  （留白、間距、平面圖欄寬比例、兩個最小 slot、保留區）。紙張是會換的（A1／A3／A0），
+  其餘是排版風格；`DocumentationSettingsEditor` 用私有 `_layout` 記住 `Show` 進來的樣板，
+  只把紙張換掉，所以那六項不會因為按一次按鈕就被重設成預設值。
+- **MCP 兩個參數都沒傳時 `layout` 仍然是 `null`**，不是寫出來的 A1。`null` 的意思是
+  「這次呼叫沒提到紙張」，與「這次呼叫指定 A1」在程式上同義但在意圖上不同；保持 `null`
+  才能確定沒傳設定的呼叫與這兩個參數出現之前逐位元相同。只傳一個時另一個取 A1。
+- **回傳不必改**：`settings.paperWidthMm`／`paperHeightMm` 本來就在 `FireReviewDocumentJson.Settings`
+  裡，所以代理傳了參數就讀得回實際用到的紙張。
+- **C-28（排版用紙張與圖紙實際紙張可以是兩回事而不出聲）這樣只好了一半**：使用者填對紙張時，
+  排版就以真紙張計算，C-26 量回的真實視埠尺寸也就在真紙張上檢查重疊與超出邊界；
+  但使用者**沒填**時，排版仍以 A1 計算而圖紙可能是 A3。那時 `Unmeasured` 的「需人工處理」
+  註記是唯一的聲音，而它說得出退回到幾乘幾。要完全消掉 C-28，得改成量圖框**實體**在圖紙上的
+  外框（`BoundingBoxXYZ`）當第二層 fallback——這一項待實機確認後再決定（V-38 重驗時看）。
 
 ### 6.3 待定
 

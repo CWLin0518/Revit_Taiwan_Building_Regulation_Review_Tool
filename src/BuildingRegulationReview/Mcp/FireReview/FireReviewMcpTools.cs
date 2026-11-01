@@ -465,7 +465,7 @@ namespace BuildingRegulationReview.Mcp.FireReview
         private const int DocumentLineLimit = 20;
 
         /// <summary>
-        /// 圖說設定 as tool parameters: the same eight fields the panel's 圖說設定 panel holds, added to
+        /// 圖說設定 as tool parameters: the same ten fields the panel's 圖說設定 panel holds, added to
         /// whichever tool takes them so neither adapter offers a choice the other cannot make
         /// (原則 1). Returns the same object, for use inside <see cref="JsonSchema.Object"/>.
         /// </summary>
@@ -517,6 +517,18 @@ namespace BuildingRegulationReview.Mcp.FireReview
                 "0（預設）表示不限行數、整段印完。",
                 0, DocumentationSettings.MaxRowLineLimit, DocumentationSettings.DefaultMaxRowLines);
 
+            properties["paperWidthMm"] = JsonSchema.Number(
+                "排版用的紙張寬度（公釐）。圖框讀得出圖紙寬度與高度時以圖框量到的為準，" +
+                "讀不出來才用這個值排版並在註記裡說明；實際用到的尺寸見回傳的 settings.paperWidthMm。",
+                SheetLayoutTemplate.MinPaperMm, SheetLayoutTemplate.MaxPaperMm,
+                SheetLayoutTemplate.A1WidthMm);
+
+            properties["paperHeightMm"] = JsonSchema.Number(
+                "排版用的紙張高度（公釐）。圖框讀得出圖紙寬度與高度時以圖框量到的為準，" +
+                "讀不出來才用這個值排版並在註記裡說明；實際用到的尺寸見回傳的 settings.paperHeightMm。",
+                SheetLayoutTemplate.MinPaperMm, SheetLayoutTemplate.MaxPaperMm,
+                SheetLayoutTemplate.A1HeightMm);
+
             return properties;
         }
 
@@ -527,6 +539,11 @@ namespace BuildingRegulationReview.Mcp.FireReview
         /// </summary>
         private static DocumentationSettings DocumentSettings(McpToolArguments arguments)
         {
+            var paperWidthMm = arguments.OptionalNumber(
+                "paperWidthMm", SheetLayoutTemplate.MinPaperMm, SheetLayoutTemplate.MaxPaperMm);
+            var paperHeightMm = arguments.OptionalNumber(
+                "paperHeightMm", SheetLayoutTemplate.MinPaperMm, SheetLayoutTemplate.MaxPaperMm);
+
             // Out-of-range numbers are refused by McpToolArguments itself, in Chinese and naming the
             // parameter. The catch is for the rules it cannot know — a blank 圖號前綴 — and even then
             // the exception's own English words are quoted after a Chinese sentence, never shown as
@@ -534,7 +551,17 @@ namespace BuildingRegulationReview.Mcp.FireReview
             try
             {
                 return new DocumentationSettings(
-                    layout: null,
+                    // Neither paper given is the only way to get null, and null is not the same as
+                    // the A1 default written out: it is「this call said nothing about the paper」,
+                    // which keeps a call that passes no settings the call it was before these two
+                    // parameters existed. One given takes the other from A1, the paper the default
+                    // template is on. WithChosenPaper rather than a new template, because the title
+                    // block's reserved strip has to come along onto the chosen paper (C-27).
+                    layout: paperWidthMm is null && paperHeightMm is null
+                        ? null
+                        : SheetLayoutTemplate.Default.WithChosenPaper(
+                            paperWidthMm ?? SheetLayoutTemplate.A1WidthMm,
+                            paperHeightMm ?? SheetLayoutTemplate.A1HeightMm),
                     textHeightMm: arguments.OptionalNumber(
                         "textHeightMm",
                         DocumentationSettings.MinTextHeightMm,

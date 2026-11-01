@@ -41,6 +41,22 @@ public sealed class SheetLayoutTemplate
     /// </summary>
     public const double DefaultTitleBlockStripMm = 170;
 
+    /// <summary>
+    /// The smallest paper a user may ask to lay out on, in millimetres
+    /// (<see cref="WithChosenPaper"/>). Below this it is not a sheet, and the margins alone would
+    /// leave nothing to arrange.
+    /// </summary>
+    /// <remarks>
+    /// A bound on what is <em>asked for</em>, not on what is measured: a title block family that
+    /// measures something other than paper is handled where it is read, by falling back to the
+    /// settings and saying so, not by refusing to build a template. So this is checked in
+    /// <see cref="WithChosenPaper"/> rather than in the constructor.
+    /// </remarks>
+    public const double MinPaperMm = 50;
+
+    /// <summary>The largest paper a user may ask for, in millimetres — past A0 and any roll a 建築 set uses.</summary>
+    public const double MaxPaperMm = 2000;
+
     private const double DefaultMarginMm = 10;
     private const double DefaultGapMm = 8;
     private const double DefaultPlanWidthFraction = 0.62;
@@ -234,6 +250,40 @@ public sealed class SheetLayoutTemplate
         var moved = ReservedRegions.Select(region => Reanchor(region, paperWidthMm, paperHeightMm)).ToList();
         return new SheetLayoutTemplate(
             paperWidthMm, paperHeightMm, MarginMm, GapMm, PlanWidthFraction, moved, MinSlotWidthMm, MinSlotHeightMm);
+    }
+
+    /// <summary>
+    /// The same settings on the paper a user asked for — the panel's 紙張寬／紙張高 fields and the
+    /// <c>paperWidthMm</c>／<c>paperHeightMm</c> tool parameters (C-27). Nothing but
+    /// <see cref="WithMeasuredPaper"/> with <see cref="MinPaperMm"/>–<see cref="MaxPaperMm"/>
+    /// checked first, and that is the point: a paper size typed into a field has to bring the
+    /// reserved regions along the same way a measured one does, or the content lands on the title
+    /// block.
+    /// </summary>
+    /// <remarks>
+    /// Separate from <see cref="WithMeasuredPaper"/> because the two are different kinds of number.
+    /// A measurement is a fact about the project's own title block and is taken as it comes; a
+    /// request is a field somebody typed into, and 5 mm paper is a typing mistake rather than a
+    /// layout to attempt. Both adapters check the range themselves so the user is told in Chinese
+    /// which field is wrong; this is the one bound they both read, and the backstop for a third
+    /// caller that forgets to ask.
+    /// </remarks>
+    public SheetLayoutTemplate WithChosenPaper(double paperWidthMm, double paperHeightMm)
+    {
+        Chosen(paperWidthMm, nameof(paperWidthMm));
+        Chosen(paperHeightMm, nameof(paperHeightMm));
+
+        return paperWidthMm.Equals(PaperWidthMm) && paperHeightMm.Equals(PaperHeightMm)
+            ? this
+            : WithMeasuredPaper(paperWidthMm, paperHeightMm);
+    }
+
+    private static void Chosen(double paperMm, string parameterName)
+    {
+        if (double.IsNaN(paperMm) || paperMm < MinPaperMm || paperMm > MaxPaperMm)
+            throw new ArgumentOutOfRangeException(
+                parameterName,
+                $"A paper size a user asks for is between {MinPaperMm} and {MaxPaperMm} mm.");
     }
 
     private SheetRegion Reanchor(SheetRegion region, double paperWidthMm, double paperHeightMm)
