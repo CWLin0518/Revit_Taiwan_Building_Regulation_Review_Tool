@@ -78,9 +78,11 @@ public sealed class SheetAssemblyResult
         IEnumerable<ManualAction> manualActions,
         string? fatalError,
         bool isRolledBack,
-        bool isPreview)
+        bool isPreview,
+        SheetLayout? measuredLayout = null)
     {
         PackageId = packageId;
+        MeasuredLayout = measuredLayout;
         SheetUniqueId = string.IsNullOrWhiteSpace(sheetUniqueId) ? null : sheetUniqueId!.Trim();
         SheetCreated = sheetCreated;
         RequiresPackageUpdate = requiresPackageUpdate;
@@ -103,6 +105,21 @@ public sealed class SheetAssemblyResult
 
     /// <summary>True when this run made the sheet rather than updating one that was there.</summary>
     public bool SheetCreated { get; }
+
+    /// <summary>
+    /// The arrangement as the viewports came out, measured off the sheet before a <c>dryRun</c> was
+    /// rolled back (<see cref="SheetLayout.WithMeasuredRegions"/>). Null when there was nothing to
+    /// measure: a run that never reached a sheet, or one that was undone.
+    /// </summary>
+    /// <remarks>
+    /// Beside <see cref="SheetAssemblyPlan.Layout"/> rather than instead of it, because the two
+    /// answer different questions and both have to survive the run. The plan's layout is what the
+    /// assembly was carried out from, and whether it blocked the run is a judgement about it; this
+    /// one is what is now on the paper, and it is the one worth showing the user — a viewport's size
+    /// is the view's extent over its scale, so it is only ever known after the fact
+    /// (<see cref="ViewScaleFit"/>, 驗證清單 C-26).
+    /// </remarks>
+    public SheetLayout? MeasuredLayout { get; }
 
     /// <summary>
     /// <see cref="SheetAssemblyPlan.RequiresPackageUpdate"/>, carried through so the caller does not
@@ -253,6 +270,7 @@ public sealed class SheetAssemblyResult
 
         private string? _sheetUniqueId;
         private bool _sheetCreated;
+        private SheetLayout? _measuredLayout;
 
         /// <param name="carried">
         /// What was already said before the plan existed — the paper that could not be measured, the
@@ -314,9 +332,22 @@ public sealed class SheetAssemblyResult
             _sheetCreated = created;
         }
 
+        /// <summary>
+        /// Records the arrangement as it came out, measured off the viewports on the sheet. Called
+        /// once the viewports are placed and before a <c>dryRun</c> rolls them back — which is the
+        /// only moment the sizes exist to be read.
+        /// </summary>
+        /// <remarks>
+        /// The measured layout's own issues are deliberately <em>not</em> seeded into
+        /// <see cref="Notes"/>: the constructor already seeded the plan's, and adding these would
+        /// print every overlap twice in two sets of numbers. They are read off
+        /// <see cref="MeasuredLayout"/>, which is where the caller shows them.
+        /// </remarks>
+        public void Measured(SheetLayout? layout) => _measuredLayout = layout;
+
         public SheetAssemblyResult Complete() => new SheetAssemblyResult(
             _packageId, _sheetUniqueId, _sheetCreated, _requiresPackageUpdate,
-            _items, AllNotes, AllManual, null, false, false);
+            _items, AllNotes, AllManual, null, false, false, _measuredLayout);
 
         /// <summary>
         /// A <c>dryRun</c>: the steps are what would have happened and the model was left as it was.
@@ -327,7 +358,7 @@ public sealed class SheetAssemblyResult
         /// </summary>
         public SheetAssemblyResult Preview() => new SheetAssemblyResult(
             _packageId, null, false, _requiresPackageUpdate,
-            _items, AllNotes, AllManual, null, false, true);
+            _items, AllNotes, AllManual, null, false, true, _measuredLayout);
 
         /// <summary>What was done has been undone, so the model holds nothing of this run.</summary>
         public SheetAssemblyResult RolledBack(string reason) => new SheetAssemblyResult(

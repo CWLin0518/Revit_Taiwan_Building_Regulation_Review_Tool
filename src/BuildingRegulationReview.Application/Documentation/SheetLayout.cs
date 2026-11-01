@@ -51,9 +51,14 @@ public sealed class SheetLayout
     /// <summary><see cref="Regions"/>, once it has been asked for.</summary>
     private IReadOnlyDictionary<string, SheetRegion>? _regions;
 
-    private SheetLayout(SheetLayoutTemplate template, IEnumerable<ViewportSlot> slots, IEnumerable<SheetLayoutIssue>? reported = null)
+    private SheetLayout(
+        SheetLayoutTemplate template,
+        IEnumerable<ViewportSlot> slots,
+        IEnumerable<SheetLayoutIssue>? reported = null,
+        bool isMeasured = false)
     {
         Template = template;
+        IsMeasured = isMeasured;
         Slots = new ReadOnlyCollection<ViewportSlot>(slots.ToList());
         _byKey = new ReadOnlyDictionary<string, ViewportSlot>(
             Slots.ToDictionary(slot => slot.Key, StringComparer.Ordinal));
@@ -63,6 +68,19 @@ public sealed class SheetLayout
     }
 
     public SheetLayoutTemplate Template { get; }
+
+    /// <summary>
+    /// True when the regions are the ones measured off the viewports Revit actually built, rather
+    /// than the paper the arrangement reserved for them (<see cref="WithMeasuredRegions"/>).
+    /// </summary>
+    /// <remarks>
+    /// Worth telling apart because the two differ for a reason nobody can see on the arrangement: a
+    /// viewport's size is the view's extent divided by the view's scale, so a slot is a reservation
+    /// and the viewport that lands in it is whatever size it is (<see cref="ViewScaleFit"/>). Only a
+    /// measured layout's <see cref="Issues"/> are about the sheet in the model; an unmeasured one's
+    /// are about the plan, which is all there is to go on before anything is built.
+    /// </remarks>
+    public bool IsMeasured { get; }
 
     /// <summary>The viewports in the order they were asked for, which is the order the preview lists.</summary>
     public IReadOnlyList<ViewportSlot> Slots { get; }
@@ -134,7 +152,41 @@ public sealed class SheetLayout
         return new SheetLayout(
             Template,
             Slots.Select(slot => ReferenceEquals(slot, target) ? slot.MovedTo(centerXMm, centerYMm) : slot),
-            _reported);
+            _reported,
+            IsMeasured);
+    }
+
+    /// <summary>
+    /// The same arrangement with every region replaced by the one measured off the viewport Revit
+    /// built, re-checked — so the overlap and 超出邊界 answers are about the sheet in the model
+    /// rather than about the paper that was reserved (spec 12.4, 驗證清單 C-26).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This is the half of the fix that <see cref="ViewScaleFit"/> cannot do on its own. Fitting the
+    /// scale makes a drawing small enough to fit; it does not make the layout's report true, because
+    /// a view's printed extent includes annotation that does not scale with the model, and because
+    /// the 圖例 is not rescaled at all. Measuring is what stops the report being a statement about a
+    /// sheet nobody built.
+    /// </para>
+    /// <para>
+    /// A slot the dictionary does not mention keeps the region it was given: the viewport was not
+    /// built — Revit refused the view, or the step failed — and the reserved paper is the only thing
+    /// there is to say about it. Which is why a measured layout is not automatically a clean one:
+    /// the issues are recomputed from whatever mixture of the two is true.
+    /// </para>
+    /// </remarks>
+    public SheetLayout WithMeasuredRegions(IReadOnlyDictionary<string, SheetRegion>? measured)
+    {
+        if (measured is null || measured.Count == 0) return this;
+
+        return new SheetLayout(
+            Template,
+            Slots.Select(slot => measured.TryGetValue(slot.Key, out var region) && !region.Equals(slot.Region)
+                ? new ViewportSlot(slot.Request, region, slot.Placement)
+                : slot),
+            _reported,
+            isMeasured: true);
     }
 
     /// <summary>
@@ -159,7 +211,7 @@ public sealed class SheetLayout
     public SheetLayout WithReportedIssues(IEnumerable<SheetLayoutIssue>? issues)
     {
         var list = (issues ?? Array.Empty<SheetLayoutIssue>()).Where(issue => issue is not null).ToList();
-        return list.Count == 0 ? this : new SheetLayout(Template, Slots, _reported.Concat(list));
+        return list.Count == 0 ? this : new SheetLayout(Template, Slots, _reported.Concat(list), IsMeasured);
     }
 
     /// <summary>

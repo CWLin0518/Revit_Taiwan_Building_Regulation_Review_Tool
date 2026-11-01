@@ -599,4 +599,118 @@ public class SheetLayoutTests
         Assert.Single(layout.ReportedIssues);
         Assert.Single(layout.IssuesOf(SheetLayoutIssueKind.ViewAlreadyPlaced));
     }
+
+    // ---- 驗證清單 C-26: the sizes the sheet came out at, not the ones that were reserved --------
+
+    /// <summary>
+    /// The sheet C-26 was reported from: the arrangement said「沒有重疊或超出邊界的問題」while the
+    /// three viewports Revit built covered each other and ran off the paper. Measuring is what turns
+    /// that report back into a true one.
+    /// </summary>
+    [Fact]
+    public void MeasuredRegionsReplaceWhatWasReservedAndTheIssuesAreWorkedOutAgain()
+    {
+        var layout = SheetLayout.Arrange(
+            SheetLayoutTemplate.Default,
+            new[] { Plan(), Legend("legend.summary") });
+
+        Assert.True(layout.CanBePlaced);
+        Assert.Empty(layout.Issues);
+        Assert.False(layout.IsMeasured);
+
+        var measured = layout.WithMeasuredRegions(new Dictionary<string, SheetRegion>
+        {
+            // The plan as it actually came out: wider than its column and hanging off the left edge.
+            ["plan"] = new SheetRegion(-108.67, 79.75, 642.2, 434.49)
+        });
+
+        Assert.True(measured.IsMeasured);
+        Assert.Equal(642.2, measured.Slot("plan")!.Region.WidthMm, 6);
+        Assert.False(measured.CanBePlaced);
+        Assert.NotEmpty(measured.IssuesOf(SheetLayoutIssueKind.OutsidePaper));
+        Assert.NotEmpty(measured.IssuesOf(SheetLayoutIssueKind.Overlap));
+
+        // And the arrangement it was measured against is untouched, because that is what the
+        // assembly was carried out from.
+        Assert.True(layout.CanBePlaced);
+        Assert.False(layout.IsMeasured);
+    }
+
+    [Fact]
+    public void ASlotNobodyMeasuredKeepsThePaperItWasGiven()
+    {
+        var layout = SheetLayout.Arrange(
+            SheetLayoutTemplate.Default,
+            new[] { Plan(), Legend("legend.summary") });
+
+        var reserved = layout.Slot("legend.summary")!.Region;
+        var measured = layout.WithMeasuredRegions(new Dictionary<string, SheetRegion>
+        {
+            ["plan"] = new SheetRegion(20, 20, 100, 100)
+        });
+
+        Assert.Equal(reserved, measured.Slot("legend.summary")!.Region);
+    }
+
+    [Fact]
+    public void MeasuringNothingLeavesTheArrangementExactlyAsItWas()
+    {
+        var layout = SheetLayout.Arrange(SheetLayoutTemplate.Default, new[] { Plan() });
+
+        Assert.Same(layout, layout.WithMeasuredRegions(null));
+        Assert.Same(layout, layout.WithMeasuredRegions(new Dictionary<string, SheetRegion>()));
+    }
+
+    /// <summary>
+    /// What the adapter found out survives measuring, and so does the manual flag: a measured layout
+    /// is the one the preview shows, and dragging a box in it has to keep both.
+    /// </summary>
+    [Fact]
+    public void MeasuringKeepsTheReportedIssuesAndWhoPlacedEachViewport()
+    {
+        var reported = new SheetLayoutIssue(
+            SheetLayoutIssueKind.ViewNotPlaceable,
+            SheetLayoutIssueSeverity.Blocking,
+            new[] { "legend.summary" },
+            "「圖例」這個視圖無法放上圖紙。",
+            "請改用另一個視圖。");
+
+        var layout = SheetLayout
+            .Arrange(
+                SheetLayoutTemplate.Default,
+                new[] { Plan(), Legend("legend.summary") },
+                new Dictionary<string, SheetRegion> { ["plan"] = new SheetRegion(30, 30, 200, 200) })
+            .WithReportedIssues(new[] { reported });
+
+        var measured = layout.WithMeasuredRegions(new Dictionary<string, SheetRegion>
+        {
+            ["plan"] = new SheetRegion(30, 30, 180, 190)
+        });
+
+        Assert.Same(reported, Assert.Single(measured.ReportedIssues));
+        Assert.Equal(SheetSlotPlacement.Manual, measured.Slot("plan")!.Placement);
+        Assert.True(measured.HasManualPositions);
+
+        var moved = measured.WithSlotMovedTo("plan", 400, 300);
+
+        Assert.True(moved.IsMeasured);
+        Assert.Equal(180, moved.Slot("plan")!.Region.WidthMm, 6);
+    }
+
+    /// <summary>「重新排版」 goes back to the paper the template reserves, so it is no longer measured.</summary>
+    [Fact]
+    public void RearrangingAMeasuredLayoutGoesBackToWhatTheTemplateReserves()
+    {
+        var measured = SheetLayout
+            .Arrange(SheetLayoutTemplate.Default, new[] { Plan(), Legend("legend.summary") })
+            .WithMeasuredRegions(new Dictionary<string, SheetRegion>
+            {
+                ["plan"] = new SheetRegion(-108.67, 79.75, 642.2, 434.49)
+            });
+
+        var again = measured.Rearranged();
+
+        Assert.False(again.IsMeasured);
+        Assert.True(again.CanBePlaced);
+    }
 }

@@ -413,4 +413,46 @@ public sealed class SheetAssemblyResultTests
         // A blank problem is no problem: whitespace must not make a succeeded step read as failed.
         Assert.True(new SheetAssemblyResultItem(SheetChange.Update, "視埠「圖例」", "   ").Succeeded);
     }
+
+    // ---- 驗證清單 C-26 -------------------------------------------------------------------------
+
+    /// <summary>
+    /// A finished run and a <c>dryRun</c> both carry the sizes the viewports came out at: a preview
+    /// that reported only the paper it reserved would be the 排版預覽 looking at a sheet nobody built.
+    /// </summary>
+    [Fact]
+    public void The_measured_arrangement_travels_out_of_a_finished_run_and_out_of_a_preview()
+    {
+        var plan = Plan();
+        var measured = plan.Layout.WithMeasuredRegions(new Dictionary<string, SheetRegion>
+        {
+            ["plan"] = new SheetRegion(-108.67, 79.75, 642.2, 434.49)
+        });
+
+        var finished = Builder(plan);
+        finished.Sheet(SheetId, created: true);
+        finished.Measured(measured);
+        var complete = finished.Complete();
+
+        Assert.Same(measured, complete.MeasuredLayout);
+        Assert.True(complete.MeasuredLayout!.IsMeasured);
+        Assert.False(complete.MeasuredLayout.CanBePlaced);
+
+        var previewed = Builder(plan);
+        previewed.Measured(measured);
+
+        Assert.Same(measured, previewed.Preview().MeasuredLayout);
+    }
+
+    /// <summary>
+    /// Nothing was built, so there is nothing to have measured. A size read off a sheet that was
+    /// undone would describe paper that is not in the model.
+    /// </summary>
+    [Fact]
+    public void A_run_that_was_undone_or_never_started_measured_nothing()
+    {
+        Assert.Null(Builder(Plan()).RolledBack("Revit 無法提交視埠的排列。").MeasuredLayout);
+        Assert.Null(Builder(BlockedPlan()).Stopped("圖紙排版有必須先處理的問題").MeasuredLayout);
+        Assert.Null(SheetAssemblyResult.Nothing(PackageId).MeasuredLayout);
+    }
 }
