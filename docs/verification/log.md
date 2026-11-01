@@ -3254,6 +3254,171 @@ Location 為 null，transform 原點 (20429.5, −31579.6, 50)，外接矩形 (1
 
 ---
 
+## 第 21 輪：2026-11-01 P4 圖說輸出（原始檔 `建築防火檢討1.rvt`，使用者同意直接在主要模型驗證）
+
+部署 `568ac9e`（11-01 07:29，`BuildingRegulationReview.dll` 376,832 bytes）。
+驗證前先備份原始檔到 `建築防火檢討1.before-p4-verification-20261101.rvt.bak`（21,565,440 bytes）。
+
+`revit_status` 逐字：`{"addinVersion":"1.0.0.0","endpoint":"http://127.0.0.1:8970/mcp",…"document":{"title":"建築防火檢討1",`
+`"path":"C:\\Users\\User\\Desktop\\建築防火檢討\\建築防火檢討1.rvt"…},"activeView":{"elementId":317184,`
+`"name":"防火區劃_FL2_防火檢討"…},"revitResponsive":true}`
+
+> **順帶確認的事（可從下一份交接檔劃掉）**：bridge 的 `tools/list` 是向 Revit 即時取得、取不到才退回快取
+> （`McpStdioBridge.ListTools` → `FetchTools` → `ReadCache` → `OfflineTools`），所以 Revit 一開起來
+> `Poll()` 就發 `notifications/tools/list_changed`，`fire_review_document_*` 三支會自己出現，
+> **不必 `/mcp` 重連**。本輪實際就是這樣出現的。
+
+### V-37 第 1 項：舊 run 讀得出來 — **通過**
+
+操作：`fire_review_get_results` packageId=`92f834e5…`（FL3）、`checkFreshness=false`。
+該套件 `updatedAtUtc` 為 `2026-10-07T03:04:42.1697415Z`，是 P4-T02 升版前存的 1.1 run。
+
+看到：`"state":"Completed"`、`"counts":{"total":102,"pass":32,"fail":9,"pending":4,"notApplicable":57,…,`
+`"text":"符合 32／未符合 9／待確認 4／不適用 57"}`，102 列全部讀得出來，**沒有「schema version is not supported」**。
+列出的每一列都是 `"comparator":null`。
+
+`fire_review_document_check` 同一個 run 的摘要註記逐字：
+`"有 27 列的比較符號未隨結果保存，係依檢討項目推定（標示「比較符號依檢討項目推定」），請以所引條文為準；重新執行檢討即會保存實際符號。"`、
+`"inferredComparatorCount":27`。
+
+→ `Schema.Lookup(RunV1Id)` 沒有回 null，P4-T02 code review 修的 `ReviewRunSchemas.EnsureLegacy`
+（不再依賴「舊模型開啟時 Revit 會把文件裡的 schema 註冊進 session」這個未經證實的假設）成立。
+
+### V-37 第 2 項：重跑後符號存進去 — **通過**
+
+操作：`fire_review_run` FL3（`acceptRuleSetUpdate=true`、`dryRun=false`）→ 再 `fire_review_get_results`。
+
+重跑逐字：`"檢討完成：未符合（符合 31／未符合 8／待確認 5／不適用 59）。"`、`"total":103`、
+`"ruleSetVersion":"2026.11-provisional"`、`"saved":{"saved":true,"rolledBack":false`、
+標示 `"檢討視圖標示完成：新增 0、更新 31、刪除 2、略過 0、失敗 0"`。
+**與 checklist §5 基線「`06c76fe` 之後…FL3 103（31／8／5／59）」完全一致 — 零迴歸。**
+
+符號逐字：
+
+| 檢討項目 | 列 | `comparator` | `actual` / `required` |
+| --- | --- | --- | --- |
+| 防火區劃面積 | 區劃「區劃 1」 | `≦` | `423.5944 ㎡` / `3,000 ㎡` |
+| 構件防火時效 | 牆「RC 牆 15cm」（290380） | `≧` | `120 分鐘` / `60 分鐘` |
+| 防火門窗 | 門「180 x 220 cm」（289611，FL2） | `＝` | `是` / `是` |
+| 垂直區劃 | 門「檢修門」（317979）**管道間維修門防火時效** | `≧` | `120 分鐘` / `60 分鐘` |
+| 垂直區劃 | 門「檢修門」（317979）**管道間維修門遮煙性能** | `＝` | `是` / `是` |
+| 垂直區劃 | 門（318496）昇降機道防火設備遮煙性能 | `＝` | `是` / `是` |
+
+**最後三列是本項最關鍵的證據**：同一扇門、同一個 `checkType`，時效列 `≧`、遮煙列 `＝`。
+若按檢討項目推定就會塗成同一個符號 — 這正是 P4-T02 刻意逐列儲存的理由。
+
+另：FL3 的垂直區劃挑空免除列是 `actual":"第二款"`／`required":"第一款或第二款"`／`comparator":null`，
+分類判定本來就沒有比較符號，不是本項要驗的列。
+
+### V-40 第 1 項：過期時出圖被擋、預覽仍可跑 — **通過**
+
+操作：`fire_review_document_check` FL3（當時結果已過期）。
+
+看到：`"canPreview":true,"canIssue":false`，`staleBlock` 逐字
+`"這個工作包的檢討結果已過期，不能產生正式的檢討圖說：規則版本已從 2026.10-provisional 更新為 2026.11-provisional；`
+`來源視圖、樓層、Area Scheme、Phase、Design Option、幾何容差、專案單位或建築物輸入已變更；參與檢討的元素或區劃有 53 項已被修改。`
+`請重新執行「開始檢討」後再產生圖說。若只是要先看版面，可以用「預覽」，預覽不會改動模型。"`
+→ 繁體中文、講得出原因、沒有引用 SPEC 章節號。
+
+### V-40 第 4 項：記住的圖例 id 與圖紙 id 回寫正確 — **通過**
+
+`fire_review_document_run` 回 `"rememberedUniqueIds":["cbd36a6b-a17d-43e3-b4f1-a6ab11f8a729-0005126a"]`；
+`fire_review_document_get_output` 回
+`"remembered":{"sheetUniqueId":"cbd36a6b-…-00051321","legendViewUniqueIds":["cbd36a6b-…-0005126a"],`
+`"draftingViewUniqueId":"9bd5f711-…-0004d500"}`、`"missingLegendUniqueIds":[]`。一致。
+
+### V-38 第 1 項：第一次產生圖說 — **不通過（C-26）**
+
+操作：FL2 先 `fire_review_run`（`acceptRuleSetUpdate=true`），再 `fire_review_document_run dryRun=true`
+→ `dryRun=false` → `fire_review_document_get_output`。
+
+FL2 重跑逐字：`"檢討完成：未符合（符合 203／未符合 8／待確認 7／不適用 101）。"`、`"total":319`、
+標示「新增 7、更新 13、刪除 9、略過 0、失敗 0」。
+**與基線 FL2 307（197／8／4／98）不同（+12 列），但不是迴歸**：同一輪 FL3 與基線分毫不差，
+差異集中在防火門窗 108 → 130 列（+22），是模型本身多了開口元素。待使用者確認後更新基線。
+
+圖紙建立逐字：`"uniqueId":"cbd36a6b-a17d-43e3-b4f1-a6ab11f8a729-00051321","elementId":"332577",`
+`"number":"FR-FL2","name":"防火區劃_FL2_防火檢討圖說","created":true`、`"saved":true,"isComplete":true`、
+`"failedCount":0`；圖例 `"viewElementId":"332394","created":true`；
+排版 `"summary":"圖紙上 3 個視埠，沒有重疊或超出邊界的問題。","canBePlaced":true,…,"issues":[]`。
+
+**但 `get_output` 讀回模型實際狀態時，視埠尺寸與排版計畫毫無關係：**
+
+| slot | 排版計畫 `layout.slots` | 模型實際 `sheet.viewports` |
+| --- | --- | --- |
+| plan（317184） | left 10、bottom 10、**404.86 × 574** | left **−108.67**、bottom 79.75、**642.20 × 434.49** |
+| legend（332394） | left 422.86、bottom 98.86、**248.14 × 485.14** | left 377.92、bottom 263.44、**338.03 × 155.98** |
+| diagram（316672） | left 422.86、bottom 10、**248.14 × 80.86** | left **−1728.62**、bottom **−1681.12**、**4551.10 × 3463.10** |
+
+兩組數字同一個座標系、同一個量法（`RevitSheetWriter.RegionOf` 的 `left = centerX − width/2`），把中心點算回來核對：
+
+| slot | 計畫中心 (X, Y) | 實際中心 (X, Y) |
+| --- | --- | --- |
+| plan | 212.43, 297.00 | 212.43, 297.00 |
+| legend | 546.93, 341.43 | 546.93, 341.43 |
+| diagram | 546.93, 50.43 | 546.93, 50.43 |
+
+**每一個中心都分毫不差 → 寫入端沒有錯，錯的是排版的前提。**
+根因：`Viewport.Create(_document, sheet.Id, viewId, Center(step))`（`RevitSheetWriter.cs:540`）與
+`viewport.SetBoxCenter(Center(step))`（`:567`）**只設中心點**；視埠在紙上的大小由「視圖範圍÷視圖比例」
+決定，而整個 `Documentation` 目錄下只有 `RevitLegendWriter.cs:558` 會設視圖比例（圖例自己的繪圖視圖設成 1），
+平面圖與單線圖的 `View.Scale` 從頭到尾沒被動過；`RegionOf` 量到的實際 outline 只用於讀回，從不回饋給排版。
+於是單線圖在紙上是 4551 × 3463 mm（比 A0 大四倍以上）、三個視埠互相重疊並大幅超出紙張，
+而排版因為拿 slot 的計算尺寸去檢查，回報「沒有重疊或超出邊界的問題」。
+
+→ 登記 **C-26（🔴）**。這一項沒修之前，V-38 剩下的九項與 V-41～V-46 的版面類項目驗不出意義
+（量不出「位置對不對」）。
+
+### V-38 紙張尺寸：**不通過（C-27、C-28）**
+
+`choices.titleBlockTypeNames":["A0 : A0","A3 : A3"]` — 本專案只有這兩種圖框，**兩個都量不出紙張尺寸**：
+
+- 圖框留空（由專案決定，實際挑到 A0）逐字：
+  `"需人工處理：防火檢討圖說圖紙——圖框「A0 : A0」沒有可讀的圖紙寬度與高度參數，無法量出紙張尺寸，`
+  `本次改用圖說設定的 841 × 594 mm 排版。建議：若實際圖紙不是這個尺寸，請在圖說設定中改成正確的紙張尺寸，`
+  `或改用帶有圖紙尺寸參數的圖框"`，另有 `"圖框由專案決定，本次使用「A0 : A0」。"`
+- 指定 `titleBlockTypeName="A3 : A3"` 逐字相同，只換圖框名；此時「圖框由專案決定」那行正確地不出現（註記 4 行 → 3 行）。
+
+→ **交接檔的未解決問題「`SHEET_WIDTH`／`SHEET_HEIGHT` 是否真在 `FamilySymbol` 上」答案是：本專案兩個圖框上都讀不到**
+（`RevitTitleBlockCatalog.cs:169-170` 讀 `symbol.get_Parameter(BuiltInParameter.SHEET_WIDTH/SHEET_HEIGHT)`，
+`:263-272` 的 `LengthMm` 要求 `HasValue` 且 `StorageType == Double` 且 `> 0`）。
+fallback 本身運作正常且有講出來，但：
+
+- **C-27（🟡）**：建議的動作做不到。「圖說設定」只有八個欄位 — 文字高度、面積小數位、圖號前綴、
+  圖例寬度上限、圖框、圖例樣板、每列最多行數、把區劃單線圖放上圖紙（`DocumentationSettingsEditor.cs:114-120`），
+  **沒有紙張**；`fire_review_document_run` 也沒有紙張參數。面板與 MCP 都改不了。
+- **C-28（🟢）**：排版用的紙張與圖紙實際的紙張可以是兩回事而不出聲。指定 A3 時平面圖 slot 算出 574 mm 高
+  （A3 只有 297 mm），仍判「沒有超出邊界的問題」。
+
+### V-39：建得出來，②的 fallback 通過
+
+`get_output` 逐字：`"legends":[{"uniqueId":"cbd36a6b-…-0005126a","elementId":"332394",`
+`"name":"防火區劃_FL2_防火檢討圖例","host":"DraftingView","lineCount":33,"swatchCount":11,"otherSheetName":null}]`。
+
+②逐字：`"需人工處理：防火檢討圖例——這個專案沒有任何圖例視圖（Legend）可供複製，Revit API 無法從零建立圖例視圖，`
+`本次改用繪圖視圖（Drafting View）製作圖例。建議：若圖例必須是圖例視圖（例如要放到多張圖紙），`
+`請先在專案中建立一個圖例視圖，再重新產生圖說"`
+→ 「Revit API 無法從零建立 Legend」這條 fallback 的前提確認為真，退用繪圖視圖並列為需人工處理。
+
+①驗不到：本專案 `legendTemplateNames":[]`（`"圖框 2 種；圖例樣板 0 種（可用於繪圖視圖 0 種）"`），沒有樣板可測。
+
+### V-36 第⑤項：程式跑過，顏色待目視
+
+兩次正式檢討的標示都成功（FL3「更新 31、失敗 0」、FL2「新增 7、更新 13、刪除 9、失敗 0」），
+`RevitReviewViewMarker` 讀 `ReviewMarkupColors.Fail` 的那條路徑實機跑過且沒有失敗。
+**但「畫出來真的還是純紅」要人目視**，本輪未完成。
+
+### 本輪未驗
+
+- V-37 第 3～5 項：要存檔、關閉、重開模型（第 3 項舊 entity 有沒有被刪掉），以及面板人工覆寫
+  （第 4、5 項；覆寫不開放給 MCP）。FL1 的 1.1 run（`updatedAtUtc 2026-10-30T09:15:46Z`）**刻意保留未重跑**，
+  第 5 項要用它。
+- V-38 第 2～5 項與六項 Adapter 行為、V-41～V-46：等 C-26。
+- V-44 第 2 項（字寬估計值全形 1.0 em／半形 0.55 em 準不準）：本輪沒量到。圖例是畫出來了
+  （33 行、11 個色塊），但要量字寬得先看得到圖例在紙上的真實大小，而這正是 C-26 壞掉的地方。
+
+---
+
 ## 附註：以下**不是**驗證項目，是待決定的事
 
 放在這裡只為了不讓它們混進上面的清單。這幾項都**不必開 Revit**，是要不要改的決定：
