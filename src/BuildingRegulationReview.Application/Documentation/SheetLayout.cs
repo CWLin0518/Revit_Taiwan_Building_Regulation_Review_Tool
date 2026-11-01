@@ -218,11 +218,24 @@ public sealed class SheetLayout
     {
         if (!IsMeasured) return this;
 
-        var requests = Slots
-            .Select(slot => slot.Placement == SheetSlotPlacement.Automatic && !SheetSlotKinds.IsRescaled(slot.Kind)
+        var requests = new List<SheetSlotRequest>(Slots.Count);
+        var raised = false;
+
+        foreach (var slot in Slots)
+        {
+            var request = CanAskForMoreRoom(slot)
                 ? slot.Request.AtLeast(slot.Region.WidthMm, slot.Region.HeightMm)
-                : slot.Request)
-            .ToList();
+                : slot.Request;
+
+            if (!ReferenceEquals(request, slot.Request)) raised = true;
+            requests.Add(request);
+        }
+
+        // Nothing came out needing more room than it asked for, so arranging again could only
+        // produce the arrangement the caller already has — and saying so is what lets the caller
+        // tell「量過了，排版不必改」apart from「排版改了」without comparing two sets of regions, whose
+        // reservations and measurements are never equal anyway (SheetSlotRequest.AtLeast).
+        if (!raised) return this;
 
         var manual = Slots
             .Where(slot => slot.Placement == SheetSlotPlacement.Manual)
@@ -230,6 +243,27 @@ public sealed class SheetLayout
 
         return Arrange(Template, requests, manual).WithReportedIssues(_reported);
     }
+
+    /// <summary>
+    /// Whether measuring this sheet could change its arrangement at all — true when some slot is
+    /// placed by the template and holds content that is never rescaled, which is the only kind
+    /// <see cref="RearrangedToFitMeasured"/> ever raises a minimum for (驗證清單 C-29).
+    /// </summary>
+    /// <remarks>
+    /// Answerable before anything is built, which is the point: measuring means building the sheet
+    /// and rolling it back, and a sheet whose every slot the user positioned has nothing to gain
+    /// from it. Placement and kind survive <see cref="WithMeasuredRegions"/> untouched, so the
+    /// answer is the same before and after measuring.
+    /// </remarks>
+    public bool CouldRearrangeToFitMeasured => Slots.Any(CanAskForMoreRoom);
+
+    /// <summary>
+    /// Whether a slot's measured size may be fed back as its minimum: the template placed it, and
+    /// its content is printed at the size it is rather than scaled to fit
+    /// (<see cref="RearrangedToFitMeasured"/>).
+    /// </summary>
+    private static bool CanAskForMoreRoom(ViewportSlot slot) =>
+        slot.Placement == SheetSlotPlacement.Automatic && !SheetSlotKinds.IsRescaled(slot.Kind);
 
     /// <summary>
     /// The same sheet with every slot put back where the template would have it — 「重新排版」 as the

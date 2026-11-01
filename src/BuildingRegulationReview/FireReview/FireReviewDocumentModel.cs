@@ -360,21 +360,53 @@ namespace BuildingRegulationReview.FireReview
             layout = layout.WithReportedIssues(sheetWriter.Inspect(layout, viewsBySlotKey, readback));
             result.Layout = layout;
 
-            var sheetPlan = SheetAssemblyPlan.Build(
-                layout,
-                ReviewOutputNaming.Sheet(AreaSchemeName(document, package), SourcePlanName(document, package)),
-                ReviewOutputNaming.SheetNumber(settings.SheetNumberPrefix, LevelName(document, package)),
-                viewUniqueIds,
-                package.SheetUniqueId,
-                readback.Existing,
-                titleBlock,
-                sheetWriter.IsSheetNameTaken,
-                sheetWriter.IsSheetNumberTaken);
+            var sheetPlan = BuildSheetPlan(
+                document, sheetWriter, settings, layout, viewUniqueIds, package, readback, titleBlock);
             result.SheetPlan = sheetPlan;
             result.Layout = sheetPlan.Layout;
 
-            var sheet = sheetWriter.Assemble(
-                sheetPlan, package.PackageId, titleBlock, viewsBySlotKey, readback, notes, dryRun);
+            // 量測趟 (驗證清單 C-29): a viewport's size is only knowable once Revit has built it, and
+            // a 圖例 is printed at the size it is rather than scaled to fit — so a column too narrow
+            // for it can only be found out by building the sheet, reading the sizes back and
+            // arranging again. This trial rolls its own transaction group back, so nothing of it
+            // reaches the model; the legend this run printed sits in a committed transaction of its
+            // own and is untouched by that rollback.
+            SheetAssemblyResult measured = null;
+            if (layout.CouldRearrangeToFitMeasured && !sheetPlan.BlockedByLayout)
+            {
+                measured = sheetWriter.Assemble(
+                    sheetPlan, package.PackageId, titleBlock, viewsBySlotKey, readback, notes, dryRun: true);
+
+                var rearranged = measured.MeasuredLayout?.RearrangedToFitMeasured();
+
+                // Reference equality, not a comparison of regions: RearrangedToFitMeasured hands
+                // back the very same layout when nothing came out needing more room, and a slot's
+                // reserved region is never equal to the measurement taken inside it anyway.
+                if (rearranged != null && !ReferenceEquals(rearranged, measured.MeasuredLayout))
+                {
+                    notes.Note(
+                        "有視埠量回來的實際尺寸超出原本配給它的欄位，已依量回的尺寸重新排版一次才製作圖紙；" +
+                        "檢討平面圖分到的寬度因此變窄，它的比例也跟著重新計算。");
+
+                    layout = rearranged;
+                    sheetPlan = BuildSheetPlan(
+                        document, sheetWriter, settings, layout, viewUniqueIds, package, readback, titleBlock);
+                    result.SheetPlan = sheetPlan;
+                    result.Layout = sheetPlan.Layout;
+
+                    // What was measured is about the arrangement that has just been replaced, so it
+                    // cannot stand in for the run — one more pass, and by contract only one.
+                    measured = null;
+                }
+            }
+
+            // The trial is the run itself when the caller only asked what would happen and the
+            // arrangement it measured still stands. Anything else gets built again: either the
+            // arrangement changed under it, or this run is the real one and the trial undid itself.
+            var sheet = dryRun && measured != null
+                ? measured
+                : sheetWriter.Assemble(
+                    sheetPlan, package.PackageId, titleBlock, viewsBySlotKey, readback, notes, dryRun);
             result.Sheet = sheet;
 
             // What the window and the MCP tool report is the arrangement measured off the viewports
@@ -403,6 +435,32 @@ namespace BuildingRegulationReview.FireReview
 
             return true;
         }
+
+        /// <summary>
+        /// What the run will do to the sheet for a given arrangement. Its own method because the
+        /// arrangement can be settled twice — once from the paper the template reserves and once
+        /// from the sizes measured off the viewports Revit built (驗證清單 C-29) — and both passes
+        /// have to plan the sheet the same way, down to the name and number it would be given.
+        /// </summary>
+        private static SheetAssemblyPlan BuildSheetPlan(
+            Document document,
+            RevitSheetWriter sheetWriter,
+            DocumentationSettings settings,
+            SheetLayout layout,
+            IReadOnlyDictionary<string, string> viewUniqueIds,
+            ReviewPackage package,
+            SheetReadback readback,
+            SheetTitleBlockChoice titleBlock) =>
+            SheetAssemblyPlan.Build(
+                layout,
+                ReviewOutputNaming.Sheet(AreaSchemeName(document, package), SourcePlanName(document, package)),
+                ReviewOutputNaming.SheetNumber(settings.SheetNumberPrefix, LevelName(document, package)),
+                viewUniqueIds,
+                package.SheetUniqueId,
+                readback.Existing,
+                titleBlock,
+                sheetWriter.IsSheetNameTaken,
+                sheetWriter.IsSheetNumberTaken);
 
         // ---- what goes in which slot ---------------------------------------------------------
 

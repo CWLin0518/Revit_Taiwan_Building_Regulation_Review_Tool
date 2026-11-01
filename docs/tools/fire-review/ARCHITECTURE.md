@@ -414,6 +414,9 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
   順序是必要的——視埠的大小＝視圖範圍 ÷ 視圖比例，所以比例沒定下來就放上去，等於把一個錯大小的框
   放在對的中心點上。`Rescale` → `Viewports` → `Measure`，`Measure` 的結果經
   `SheetAssemblyResult.Builder.Measured` 帶出去。
+- **組裝可能跑兩趟**（2026-11-02 補，見 §6.2.17）：use case 在正式組裝前先跑一趟 `dryRun=true` 的
+  量測趟，量回的尺寸裝不進欄位時用重排後的版面重建計畫再正式跑一次。`Assemble` 本身不知道這件事，
+  跑兩趟由 `FireReviewDocumentModel.AssembleSheet` 編排。
 
 #### 6.2.6 圖例的逐行版面（P4-T05）
 
@@ -828,6 +831,49 @@ left −1728）。三組**中心點分毫不差**，所以寫入端沒有 bug，
   但使用者**沒填**時，排版仍以 A1 計算而圖紙可能是 A3。那時 `Unmeasured` 的「需人工處理」
   註記是唯一的聲音，而它說得出退回到幾乘幾。要完全消掉 C-28，得改成量圖框**實體**在圖紙上的
   外框（`BoundingBoxXYZ`）當第二層 fallback——這一項待實機確認後再決定（V-38 重驗時看）。
+
+#### 6.2.17 量回的尺寸回頭影響排版（C-29，2026-11-02）
+
+§6.2.15 讓排版**說實話**，但量回來的那組數字**沒有任何人拿回去重排**。後果在 V-38 重驗時暴露：
+A1 樣板留給側欄 248.14 mm，1:1 繪製、刻意不調比例的圖例量回 338.028 mm，左右各溢出約 45 mm 進
+平面圖欄，於是每一次自動排版都回報 `Overlap` 而阻斷，而且**沒有人工位置可清**
+（視埠位置與 `ViewportPlacementSignature` 相符，`IsManualPosition` 判為非人工），所以
+「重新排版」怎麼按都一樣——`relayout` 本身沒有壞。
+
+- **第一半：欄寬改成「樣板欄寬與欄內最寬請求取大」**（`SheetLayout.Columns`）。側欄寬 =
+  `min(max(SideColumnWidthMm, 欄內最寬請求的 MinWidthMm), max(SideColumnWidthMm, available − MinSlotWidthMm))`。
+  上限那一項是為了**平面圖至少留得下 `MinSlotWidthMm`**：圖例再寬也不能把平面圖擠成一條線，
+  塞不下就照舊回報 `DoesNotFit`。請求比樣板窄時行為**完全不變**（§6.2.15 的「側欄永不比樣板窄」還在），
+  否則 `SideColumnWidthMm` 這個數字會變成一句謊話。
+- **第二半：`SheetLayout.RearrangedToFitMeasured()`**——把量回的尺寸當成 slot 的**新下限**重排一次。
+  只對「**不會被調比例**」的 slot 升下限（`SheetSlotKinds.IsRescaled`：圖例與明細為 false，
+  檢討平面圖與單線圖為 true）。平面圖量出來比 slot 寬，意思是**比例還不夠粗**，把那個寬度當成需求
+  會讓 slot 被回報為「太小」，而下一趟 `Rescale` 本來就要把它縮掉。
+  `IsRescaled` 是「哪一種 slot 會被調比例」的**單一來源**，`RevitSheetWriter.IsFitted` 改成呼叫它。
+- **一次，不迴圈**。slot 是**保留區**、視埠在裡面**居中**，所以「排版 → 量 → 再排版」追的是一個會
+  移動的目標，迴圈會震盪。一趟能定下來的是唯一沒有別的辦法定下來的那件事：
+  一個欄位對它永不縮放的內容來說太窄。
+- **人工位置原樣帶過去**當 manual region：使用者排過的位置是人家的，第二趟不得把它搬回樣板
+  （SPEC §12.3「更新時應保留位置」）。所以**人工位置的 slot 不升下限**——它不在欄位裡，widen 欄位
+  也救不了它，溢出照常回報。
+- **Revit 接線在 use case，不在 writer**（`FireReviewDocumentModel.AssembleSheet`）：正式組裝前先跑
+  一趟 `dryRun=true` 的**量測趟**拿 `MeasuredLayout`，餵 `RearrangedToFitMeasured()`；版面真的被改了
+  才用新版面重建 `SheetAssemblyPlan` 再正式跑一次。理由是 writer 保持單純，而且
+  `placements` 那條路（`DocumentRunTool.Arrange`、面板「排版預覽」）早就是同一個模式——先試跑再正式跑。
+- **量測趟不會在模型留痕**：`RevitSheetWriter.Assemble` 的 `dryRun` 把它自己的交易群組整批復原
+  （含 `Rescale` 寫下的比例）。**圖例不受影響**——它在 `ApplyLegend` 自己的交易裡已經 commit，
+  不屬於那個群組。
+- **「要不要重排」用參考相等判斷，不是比較區域**。`RearrangedToFitMeasured()` 在沒有任何下限被升高
+  時**原樣交回自己**（`SheetSlotRequest.AtLeast` 同理），因為 slot 的保留區域與在它裡面量到的尺寸
+  本來就不會相等——比較區域會讓每一趟都「看起來有變」而白跑一次。
+- **每個 slot 都是人工位置時整趟跳過**（`SheetLayout.CouldRearrangeToFitMeasured`，建得出來之前就
+  答得出來）。面板預覽確認後那條路與 MCP 的 `placements` 都是全人工，所以它們**不會多花一趟**；
+  多出來的一趟只發生在「走自動排版的正式執行」上。
+- **第二趟的比例會再變一次**，這是預期的：平面圖欄變窄，`Rescale` 依**新的** slot 重算，可能
+  1:200 → 1:300。所以重排時加一行註記講明「已依量回尺寸重排、平面圖分到的寬度變窄、比例跟著重算」，
+  不讓使用者只看到比例莫名其妙又變了。
+- **不處理 C-30**。這套修法讓「量回來才發現不合」少發生，但「比例變更不計入逐項結果」與
+  「回傳沒把『計畫通過』和『做出來才知道不合』分開」是另外兩件事。
 
 ### 6.3 待定
 

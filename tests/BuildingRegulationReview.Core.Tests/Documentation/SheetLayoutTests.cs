@@ -775,6 +775,58 @@ public class SheetLayoutTests
     }
 
     /// <summary>
+    /// A legend that came out inside the column it was given needs no second pass, and the layout
+    /// says so by handing itself back: that is how the run tells「量過了，排版不必改」from「排版改
+    /// 了」without comparing reservations against measurements, which never agree.
+    /// </summary>
+    [Fact]
+    public void AMeasuredLayoutThatNeedsNoMoreRoomIsHandedStraightBack()
+    {
+        var layout = SheetLayout
+            .Arrange(SheetLayoutTemplate.Default, new[] { Plan(), Legend("legend", 248.14, 155.98) })
+            .WithMeasuredRegions(new Dictionary<string, SheetRegion>
+            {
+                // Narrower and shorter than the column: the drawing simply did not need it all.
+                ["legend"] = new SheetRegion(380, 300, 200.5, 120.25)
+            });
+
+        Assert.True(layout.IsMeasured);
+        Assert.Same(layout, layout.RearrangedToFitMeasured());
+    }
+
+    /// <summary>
+    /// Whether measuring could change anything is answerable before anything is built — which is
+    /// what lets the run skip the trial pass altogether on a sheet the user arranged themselves
+    /// (驗證清單 C-29).
+    /// </summary>
+    [Fact]
+    public void OnlyASheetWithAutomaticallyPlacedUnscaledContentCanGainFromBeingMeasured()
+    {
+        var requests = new[] { Plan(), Legend("legend", 248.14), Diagram() };
+
+        Assert.True(SheetLayout.Arrange(SheetLayoutTemplate.Default, requests).CouldRearrangeToFitMeasured);
+
+        // Every slot the user positioned: the plan and the diagram are rescaled to fit whatever
+        // room they get, and the legend is where it was put, so there is nothing to feed back.
+        var arranged = SheetLayout.Arrange(
+            SheetLayoutTemplate.Default,
+            requests,
+            new Dictionary<string, SheetRegion>
+            {
+                ["plan"] = new SheetRegion(10, 10, 300, 200),
+                ["legend"] = new SheetRegion(400, 300, 248.14, 150),
+                ["diagram"] = new SheetRegion(400, 50, 100, 80)
+            });
+
+        Assert.False(arranged.CouldRearrangeToFitMeasured);
+
+        // And a sheet with no legend on it at all: both of its slots are rescaled to fit.
+        Assert.False(
+            SheetLayout.Arrange(SheetLayoutTemplate.Default, new[] { Plan(), Diagram() })
+                .CouldRearrangeToFitMeasured);
+    }
+
+    /// <summary>
     /// A second pass may not undo a move: the position is the user's and the template does not get
     /// a vote on it (spec 12.3「更新時應保留位置」).
     /// </summary>

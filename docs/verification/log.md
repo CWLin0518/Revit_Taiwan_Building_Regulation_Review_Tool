@@ -3692,6 +3692,65 @@ A1 樣板留給側欄 `248.14 mm`（`SideColumnWidthMm` = (661 − 8) × (1 − 
 
 ---
 
+## 第 24 輪：2026-11-02 C-29 第二步 Revit 接線（未開 Revit，純程式）
+
+這一輪**沒有做任何驗證項目、沒有呼叫任何 MCP 工具、沒有碰模型**，是把第 23 輪只做了一半的 C-29
+接到實機路徑上。模型狀態與第 22、23 輪結束時完全相同（圖紙 `FR-FL2` 修好、兩個視圖比例 1:200／1:500、
+一次都沒存檔）。
+
+### 一、接在哪裡：use case，不是 writer
+
+`FireReviewDocumentModel.AssembleSheet` 在正式組裝前先跑一趟 `dryRun=true` 的**量測趟**，拿
+`SheetAssemblyResult.MeasuredLayout` 餵 `RearrangedToFitMeasured()`；版面真的被改了才用重排後的版面
+重建 `SheetAssemblyPlan`，再正式 `Assemble` 一次。`RevitSheetWriter.Assemble` 一行都沒改——它不知道
+自己可能被跑兩趟。
+
+採這個做法的理由：`placements` 那條路（面板「排版預覽」、MCP `DocumentRunTool.Arrange`）本來就是
+「先試跑再正式跑」，所以這不是新模式；而把重新規劃塞進 writer 會讓 Adapter 開始決定排版。
+
+### 二、量測趟不在模型留痕，而且圖例不受它影響
+
+`Assemble` 的 `dryRun` 把它**自己的**交易群組整批復原，含 `Rescale` 寫下的視圖比例。圖例是在
+`ApplyLegend` 自己的交易裡先 commit 的，不屬於那個群組，所以量測趟的復原不會把這一輪印好的圖例收回去。
+
+### 三、多出來的那一趟只發生在「走自動排版的正式執行」
+
+新增 `SheetLayout.CouldRearrangeToFitMeasured`：只有「樣板放的 ＋ 內容不會被調比例」的 slot 才可能
+升下限，所以每個 slot 都是人工位置時整趟跳過。對照四種情形：
+
+| | 自動排版 | 全人工位置（`placements`） |
+| --- | --- | --- |
+| `dryRun=true` | 1 趟（不必重排時直接沿用量測趟的結果）／2 趟（要重排時） | 1 趟 |
+| `dryRun=false` | 2 趟 | 1 趟 |
+
+面板「排版預覽」確認後的正式執行是全人工位置，所以**面板那條路一趟都沒有變慢**。
+
+### 四、「要不要重排」用參考相等，不是比較區域
+
+`RearrangedToFitMeasured()` 改成在**沒有任何下限被升高**時原樣交回自己。原本的寫法每次都回傳一個新
+版面，而 slot 的保留區域與在它裡面量到的尺寸本來就不會相等——拿區域去比會讓每一趟都「看起來有變」
+而白跑一次正式組裝。
+
+### 五、建置與測試
+
+- `dotnet build BuildingRegulationReview.sln -c Release`：**0 錯誤 0 警告**。
+- `src/BuildingRegulationReview/`（外掛專案，不在 sln 內）單獨建置：**0 錯誤 0 警告**。
+- `dotnet test`：**2913 項全通過**（第 23 輪 2911 ＋ 本輪 2 項）。新增的兩項是
+  `AMeasuredLayoutThatNeedsNoMoreRoomIsHandedStraightBack`（量過但不必重排時原樣交回）與
+  `OnlyASheetWithAutomaticallyPlacedUnscaledContentCanGainFromBeingMeasured`（跳過量測趟的條件）。
+  第 23 輪的五項 C-29 測試**一項都沒改**。
+
+### 六、本輪沒做到的
+
+- **未部署、未實機重驗**：V-38 ① 仍未驗。部署前要請使用者存檔並關閉 Revit；部署時 bridge 在跑會
+  讓 `Mcp.dll`／`McpBridge.exe` 被移到 `.old-*`，要重啟 bridge。
+- **C-30 未修**（比例變更不計入逐項結果；回傳沒分開「計畫通過」與「做出來才知道不合」）。
+- **C-31 機制仍未確認**，待一組對照重現。本輪的改法會讓預覽與正式執行在「自動排版」這條路上算出
+  同一個版面，但那不等於 C-31 的機制已經查明。
+- V-38 ⑤⑦、V-45 第 10 項、原則 5 的 subagent code review 本輪未做。
+
+---
+
 ## 附註：以下**不是**驗證項目，是待決定的事
 
 放在這裡只為了不讓它們混進上面的清單。這幾項都**不必開 Revit**，是要不要改的決定：
