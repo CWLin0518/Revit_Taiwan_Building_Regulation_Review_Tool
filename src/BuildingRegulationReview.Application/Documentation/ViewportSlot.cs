@@ -31,6 +31,34 @@ public static class SheetSlotKindText
     };
 }
 
+/// <summary>
+/// Which kinds of slot have their view's scale fitted to the paper they were given, and which are
+/// printed at whatever size they come out (<see cref="ViewScaleFit"/>).
+/// </summary>
+/// <remarks>
+/// The single source for that question: the adapter rescales by it and
+/// <see cref="SheetLayout.RearrangedToFitMeasured"/> decides by it which way round the slot and its
+/// content constrain each other (AGENT.md 原則 4).
+/// </remarks>
+public static class SheetSlotKinds
+{
+    /// <summary>
+    /// True when the room decides the size — the view's scale is fitted to the slot, so measuring a
+    /// viewport that overflowed says the scale was not coarse enough, not that the slot must grow.
+    /// False when the size decides the room: a 圖例 is drawn at 1:1, where a millimetre of
+    /// <see cref="LegendDrawing"/> is a millimetre of paper, and rescaling it would shrink its
+    /// geometry while leaving its text the size it was.
+    /// </summary>
+    public static bool IsRescaled(SheetSlotKind kind) => kind switch
+    {
+        SheetSlotKind.ReviewPlan => true,
+        SheetSlotKind.SingleLineDiagram => true,
+        SheetSlotKind.Legend => false,
+        SheetSlotKind.Schedule => false,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+}
+
 /// <summary>Who decided where a viewport sits.</summary>
 public enum SheetSlotPlacement
 {
@@ -106,6 +134,31 @@ public sealed class SheetSlotRequest
 
     /// <summary>The sheet is still worth issuing without it, so dropping it is a remedy worth offering.</summary>
     public bool IsOptional { get; }
+
+    /// <summary>
+    /// The same request asking for at least this much room — what a slot needs once the viewport
+    /// Revit built has been measured and came out bigger than the content estimated
+    /// (<see cref="SheetLayout.RearrangedToFitMeasured"/>, 驗證清單 C-29).
+    /// </summary>
+    /// <remarks>
+    /// Raises, never lowers: measuring a viewport that came out smaller than its content asked for
+    /// says the drawing is small, not that the slot may be. Lowering it would let a second pass talk
+    /// the sheet into a layout the first pass had already reported as too tight.
+    /// </remarks>
+    public SheetSlotRequest AtLeast(double minWidthMm, double minHeightMm)
+    {
+        var width = Math.Max(MinWidthMm, Finite(minWidthMm, nameof(minWidthMm)));
+        var height = Math.Max(MinHeightMm, Finite(minHeightMm, nameof(minHeightMm)));
+
+        return width <= MinWidthMm && height <= MinHeightMm
+            ? this
+            : new SheetSlotRequest(Key, Kind, Label, width, height, IsOptional);
+    }
+
+    private static double Finite(double value, string name) =>
+        value < 0 || double.IsNaN(value) || double.IsInfinity(value)
+            ? throw new ArgumentOutOfRangeException(name, "A minimum size must be a non-negative, finite number.")
+            : value;
 
     public override string ToString() => string.Format(
         CultureInfo.InvariantCulture,

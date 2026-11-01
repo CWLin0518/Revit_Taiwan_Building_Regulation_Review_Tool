@@ -118,6 +118,10 @@ public class SheetLayoutTests
         Assert.Equal(150, layout.Slot("b")!.Region.HeightMm, 6);
     }
 
+    /// <summary>
+    /// The width that fails is one no column can give: the side column widens to the widest thing
+    /// stacking down it (C-29), so「太寬」now means wider than what leaves the plan a legible slot.
+    /// </summary>
     [Fact]
     public void ContentTooBigForItsColumnIsReportedWithSomethingToDoAboutIt()
     {
@@ -126,7 +130,7 @@ public class SheetLayoutTests
         var layout = SheetLayout.Arrange(template, new[]
         {
             Plan(),
-            Legend("legend.summary", minWidth: 600),
+            Legend("legend.summary", minWidth: 700),
             Legend("legend.single", minWidth: 40, minHeight: 30, optional: true)
         });
 
@@ -134,7 +138,7 @@ public class SheetLayoutTests
         Assert.Equal(new[] { "legend.summary" }, issue.SlotKeys);
         Assert.Equal(SheetLayoutIssueSeverity.Blocking, issue.Severity);
         Assert.False(layout.CanBePlaced);
-        Assert.Contains("600", issue.Message);
+        Assert.Contains("700", issue.Message);
         // Spec 12.3 makes the 單線圖 選填, so the cheapest remedy is to drop it — and the message says so.
         Assert.Contains("legend.single", issue.Remedy);
     }
@@ -144,7 +148,7 @@ public class SheetLayoutTests
     {
         var layout = SheetLayout.Arrange(
             SheetLayoutTemplate.Default,
-            new[] { Plan(), Legend("legend.summary", minWidth: 600) });
+            new[] { Plan(), Legend("legend.summary", minWidth: 700) });
 
         var issue = Assert.Single(layout.IssuesOf(SheetLayoutIssueKind.DoesNotFit));
         Assert.Contains("更大的圖紙", issue.Remedy);
@@ -323,7 +327,7 @@ public class SheetLayoutTests
 
         var layout = SheetLayout.Arrange(
             template,
-            new[] { Plan(), Legend("legend.summary", minWidth: 600) },
+            new[] { Plan(), Legend("legend.summary", minWidth: 700) },
             new Dictionary<string, SheetRegion> { ["legend.summary"] = new SheetRegion(700, 100, 100, 80) });
 
         Assert.True(layout.Issues.Count >= 2);
@@ -376,7 +380,7 @@ public class SheetLayoutTests
     {
         var layout = SheetLayout.Arrange(
             SheetLayoutTemplate.Default,
-            new[] { Plan(), Legend("legend.summary", minWidth: 600) });
+            new[] { Plan(), Legend("legend.summary", minWidth: 700) });
 
         var derived = layout.IssuesOf(SheetLayoutIssueKind.DoesNotFit).Count();
         Assert.True(derived > 0, "這個版面本身就該有問題，否則測不到重複累加");
@@ -712,5 +716,134 @@ public class SheetLayoutTests
 
         Assert.False(again.IsMeasured);
         Assert.True(again.CanBePlaced);
+    }
+
+    // ---- 量回尺寸回饋排版 (C-29) ----------------------------------------------------------------
+    //
+    // C-26 made the report true by measuring the viewports Revit built. C-29 is what was left: the
+    // measurement had nowhere to go. A 圖例 is drawn at 1:1 and never rescaled, so when it comes out
+    // wider than the column the template reserved it lies across the plan on every run, and
+    //「重新排版」cannot help — there is no manual position to clear. The column has to widen.
+
+    private static SheetSlotRequest Diagram(double minWidth = 0, double minHeight = 0) =>
+        new SheetSlotRequest("diagram", SheetSlotKind.SingleLineDiagram, "區劃單線圖", minWidth, minHeight, true);
+
+    /// <summary>
+    /// The FL2 sheet as the model actually had it (驗證清單 C-29, 第 23 輪): a legend measured at
+    /// 338.03 mm in the 248.14 mm column the A1 template reserves, overlapping the plan by 30.3 mm.
+    /// </summary>
+    [Fact]
+    public void AMeasuredLegendWiderThanItsColumnIsRearrangedOutOfThePlan()
+    {
+        var template = SheetLayoutTemplate.Default;
+        var layout = SheetLayout
+            .Arrange(template, new[] { Plan(0, 233.294), Legend("legend", 248.14, 155.98), Diagram(0, 75.547) })
+            .WithMeasuredRegions(new Dictionary<string, SheetRegion>
+            {
+                ["plan"] = new SheetRegion(16.634, 180.353, 391.592, 233.294),
+                ["legend"] = new SheetRegion(377.916, 263.439, 338.028, 155.98),
+                ["diagram"] = new SheetRegion(494.861, 12.655, 104.138, 75.547)
+            });
+
+        // The state the bug was reported from: measuring tells the truth and nothing can act on it.
+        Assert.False(layout.CanBePlaced);
+        Assert.False(layout.HasManualPositions);
+        Assert.Single(layout.IssuesOf(SheetLayoutIssueKind.Overlap));
+
+        var again = layout.RearrangedToFitMeasured();
+
+        Assert.True(again.CanBePlaced);
+        Assert.Empty(again.IssuesOf(SheetLayoutIssueKind.Overlap));
+        Assert.Empty(again.IssuesOf(SheetLayoutIssueKind.TitleBlockReserved));
+
+        // The column is now the legend's own width, and the paper it took came off the plan.
+        Assert.Equal(338.028, again.Slot("legend")!.Region.WidthMm, 3);
+        Assert.Equal(
+            template.ContentRegion.WidthMm - template.GapMm - 338.028,
+            again.Slot("plan")!.Region.WidthMm,
+            3);
+    }
+
+    /// <summary>A layout nobody measured has nothing to feed back, so it is handed straight back.</summary>
+    [Fact]
+    public void AnUnmeasuredLayoutIsNotRearrangedToFitAnything()
+    {
+        var layout = SheetLayout.Arrange(SheetLayoutTemplate.Default, new[] { Plan(), Legend("legend") });
+
+        Assert.False(layout.IsMeasured);
+        Assert.Same(layout, layout.RearrangedToFitMeasured());
+    }
+
+    /// <summary>
+    /// A second pass may not undo a move: the position is the user's and the template does not get
+    /// a vote on it (spec 12.3「更新時應保留位置」).
+    /// </summary>
+    [Fact]
+    public void RearrangingToFitMeasuredKeepsThePositionsTheUserMoved()
+    {
+        var layout = SheetLayout
+            .Arrange(
+                SheetLayoutTemplate.Default,
+                new[] { Plan(), Legend("legend", 248.14) },
+                new Dictionary<string, SheetRegion> { ["legend"] = new SheetRegion(400, 300, 248.14, 150) })
+            .WithMeasuredRegions(new Dictionary<string, SheetRegion>
+            {
+                ["legend"] = new SheetRegion(400, 300, 338.028, 150)
+            });
+
+        var again = layout.RearrangedToFitMeasured();
+
+        Assert.Equal(SheetSlotPlacement.Manual, again.Slot("legend")!.Placement);
+        Assert.Equal(400, again.Slot("legend")!.Region.LeftMm, 3);
+        Assert.Equal(300, again.Slot("legend")!.Region.BottomMm, 3);
+
+        // The plan keeps the whole content region: the legend is not stacking down the side column,
+        // but it does keep the column back, which is what the overlap it now reports is about.
+        Assert.Equal(SheetSlotPlacement.Automatic, again.Slot("plan")!.Placement);
+    }
+
+    /// <summary>
+    /// Widening stops where the plan would stop being a drawing: the legend that still does not fit
+    /// is reported, not given the sheet.
+    /// </summary>
+    [Fact]
+    public void TheSideColumnNeverWidensPastWhatLeavesThePlanALegibleSlot()
+    {
+        var template = SheetLayoutTemplate.Default;
+        var layout = SheetLayout.Arrange(template, new[] { Plan(), Legend("legend", 5000) });
+
+        Assert.True(layout.Slot("plan")!.Region.WidthMm >= template.MinSlotWidthMm);
+        Assert.True(layout.Slot("legend")!.Region.WidthMm < 5000);
+        Assert.Single(layout.IssuesOf(SheetLayoutIssueKind.DoesNotFit));
+    }
+
+    /// <summary>
+    /// Content that asks for less than the template reserves does not narrow the column: the legend
+    /// is sized against <see cref="SheetLayoutTemplate.SideColumnWidthMm"/> before anything is laid
+    /// out, and a column that shrank to the first legend would make that number a lie.
+    /// </summary>
+    [Fact]
+    public void TheSideColumnIsNeverNarrowerThanTheTemplateReserves()
+    {
+        var template = SheetLayoutTemplate.Default;
+        var layout = SheetLayout.Arrange(template, new[] { Plan(), Legend("legend", 40, 40) });
+
+        Assert.Equal(template.SideColumnWidthMm, layout.Slot("legend")!.Region.WidthMm, 6);
+    }
+
+    [Fact]
+    public void AMinimumSizeOnlyEverRises()
+    {
+        var request = new SheetSlotRequest("legend", SheetSlotKind.Legend, "圖例", 248.14, 155.98);
+
+        Assert.Same(request, request.AtLeast(100, 100));
+        Assert.Same(request, request.AtLeast(248.14, 155.98));
+
+        var raised = request.AtLeast(338.028, 100);
+
+        Assert.Equal(338.028, raised.MinWidthMm, 6);
+        Assert.Equal(155.98, raised.MinHeightMm, 6);
+        Assert.Equal("legend", raised.Key);
+        Assert.Equal("圖例", raised.Label);
     }
 }

@@ -549,10 +549,11 @@ public sealed class RevitSheetWriter
     }
 
     /// <summary>
-    /// Whether this kind of slot has its view's scale fitted to the paper it was given.
+    /// Whether this kind of slot has its view's scale fitted to the paper it was given. The answer
+    /// lives in <see cref="SheetSlotKinds"/>, because the arrangement decides by the same one which
+    /// way round a slot and its content constrain each other (AGENT.md 原則 4).
     /// </summary>
-    private static bool IsFitted(SheetSlotKind kind) =>
-        kind == SheetSlotKind.ReviewPlan || kind == SheetSlotKind.SingleLineDiagram;
+    private static bool IsFitted(SheetSlotKind kind) => SheetSlotKinds.IsRescaled(kind);
 
     /// <summary>
     /// Writes the fitted scale and says what came of it. True only when the view is now at

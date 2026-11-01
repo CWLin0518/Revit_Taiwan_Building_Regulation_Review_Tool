@@ -190,6 +190,48 @@ public sealed class SheetLayout
     }
 
     /// <summary>
+    /// The same sheet arranged again with every automatically placed slot asking for the room its
+    /// viewport actually came out needing — the other half of「量回尺寸回饋排版」(驗證清單 C-26,
+    /// C-29): measuring a sheet is what makes the report true, and this is what lets the
+    /// arrangement act on it instead of only reporting it.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Only meaningful on a measured layout, and only for the slots the template placed: a position
+    /// the user moved is theirs, and is carried over as a manual position so a second pass cannot
+    /// undo a move (spec 12.3「更新時應保留位置」).
+    /// </para>
+    /// <para>
+    /// And only for the slots whose content is not rescaled (<see cref="SheetSlotKinds.IsRescaled"/>).
+    /// A plan that came out wider than its slot is a scale that was not coarse enough, and feeding
+    /// that width back as a minimum would make the plan demand the paper it overflowed onto — the
+    /// slot would be reported as too small for a drawing that the next pass is about to shrink.
+    /// </para>
+    /// <para>
+    /// One pass, by contract — the caller arranges, rebuilds, measures, and does not loop. A slot's
+    /// region is a reservation and the viewport inside it is centred, so chasing a fixed point would
+    /// oscillate; what one pass does settle is the thing that cannot be settled any other way,
+    /// namely a column too narrow for content that is never rescaled.
+    /// </para>
+    /// </remarks>
+    public SheetLayout RearrangedToFitMeasured()
+    {
+        if (!IsMeasured) return this;
+
+        var requests = Slots
+            .Select(slot => slot.Placement == SheetSlotPlacement.Automatic && !SheetSlotKinds.IsRescaled(slot.Kind)
+                ? slot.Request.AtLeast(slot.Region.WidthMm, slot.Region.HeightMm)
+                : slot.Request)
+            .ToList();
+
+        var manual = Slots
+            .Where(slot => slot.Placement == SheetSlotPlacement.Manual)
+            .ToDictionary(slot => slot.Key, slot => slot.Region, StringComparer.Ordinal);
+
+        return Arrange(Template, requests, manual).WithReportedIssues(_reported);
+    }
+
+    /// <summary>
     /// The same sheet with every slot put back where the template would have it — 「重新排版」 as the
     /// preview window offers it (spec 12.3), without going back to Revit for a second reading.
     /// </summary>
@@ -265,7 +307,7 @@ public sealed class SheetLayout
             template,
             content,
             ordered.Any(request => request.Kind == SheetSlotKind.ReviewPlan),
-            ordered.Any(request => request.Kind != SheetSlotKind.ReviewPlan));
+            ordered.Where(request => request.Kind != SheetSlotKind.ReviewPlan).ToList());
 
         foreach (var slot in Stack(planColumn, plans, template.GapMm)) placed[slot.Key] = slot;
         foreach (var slot in Stack(sideColumn, others, template.GapMm)) placed[slot.Key] = slot;
@@ -283,18 +325,28 @@ public sealed class SheetLayout
         SheetLayoutTemplate template,
         SheetRegion content,
         bool hasPlan,
-        bool hasOthers)
+        IReadOnlyList<SheetSlotRequest> others)
     {
         if (content.IsEmpty) return (content, content);
-        if (!hasOthers) return (content, SheetRegion.Empty);
+        if (others.Count == 0) return (content, SheetRegion.Empty);
         if (!hasPlan) return (SheetRegion.Empty, content);
 
         var gap = Math.Min(template.GapMm, content.WidthMm);
         var available = content.WidthMm - gap;
 
-        // The side column's width is the template's own answer, so the legend can be sized against
-        // the column it will be given before anything is laid out (SheetLayoutTemplate.SideColumnWidthMm).
-        var sideWidth = template.SideColumnWidthMm;
+        // The side column starts at the template's own answer, so the legend can be sized against
+        // the column it will be given before anything is laid out
+        // (SheetLayoutTemplate.SideColumnWidthMm). It then widens to whatever the widest thing
+        // stacking down it actually needs: a legend is drawn at 1:1 and is never rescaled, so a
+        // column narrower than the legend puts the legend across the plan for ever, and no amount
+        // of「重新排版」can move it out of the way (驗證清單 C-29). Widening costs the plan paper,
+        // which the plan's own scale absorbs; the alternative costs the sheet.
+        var widest = others.Max(request => request.MinWidthMm);
+
+        // Never so wide that the plan is left less than one legible slot. A legend that still does
+        // not fit is reported (SheetLayoutIssueKind.DoesNotFit), not grown over the plan.
+        var ceiling = Math.Max(template.SideColumnWidthMm, available - template.MinSlotWidthMm);
+        var sideWidth = Math.Min(Math.Max(template.SideColumnWidthMm, widest), ceiling);
         var planWidth = available - sideWidth;
 
         return (
