@@ -229,86 +229,13 @@ namespace BuildingRegulationReview.FireReview
                 group.Start();
                 try
                 {
-                    // Its own transaction, and committed before Assemble: Apply deliberately does not
-                    // open one (it has to be able to run inside this group), and Assemble opens a
-                    // group of its own, which a transaction left open here would make illegal.
-                    LegendApplyResult legendApplied;
-                    using (var transaction = new Transaction(document, "建立或更新防火檢討圖例"))
+                    result.LegendApplied = ApplyLegend(document, legendWriter, legendPlan, drawing, host, result);
+
+                    if (!AssembleSheet(document, sheetWriter, settings, mode, dryRun, placements, result))
                     {
-                        transaction.Start();
-                        legendApplied = legendWriter.Apply(legendPlan, drawing, package, host, notes);
-                        transaction.Commit();
-                    }
-
-                    result.LegendApplied = legendApplied;
-
-                    var titleBlock = sheetWriter.TitleBlocks.Decide(settings.TitleBlockTypeName);
-                    var template = sheetWriter.TitleBlocks.Measure(
-                        settings.Layout, sheetWriter.TitleBlocks.Pick(titleBlock), notes);
-
-                    var views = Views(document, package, settings, legendApplied, notes);
-                    if (views.Count == 0)
-                    {
-                        // Nothing to put on paper: no plan, no legend, no diagram. A sheet would still
-                        // be created, named and numbered, and would be empty — so the run stops here
-                        // instead, and the reasons are already in the notes.
+                        // Nothing to put on paper, and AssembleSheet has already said why.
                         group.RollBack();
-                        result.Blocked = "這次沒有任何可以放上圖紙的視圖，因此沒有建立圖說圖紙；原因見下面的註記與需人工處理的項目。";
                         return result;
-                    }
-
-                    var viewsBySlotKey = views.ToDictionary(pair => pair.Key, pair => pair.Value.Id, StringComparer.Ordinal);
-                    var viewUniqueIds = views.ToDictionary(pair => pair.Key, pair => pair.Value.UniqueId, StringComparer.Ordinal);
-
-                    var readback = sheetWriter.Read(package, viewsBySlotKey, notes);
-
-                    // An arrangement the user confirmed in 排版預覽 replaces both the positions read
-                    // back off the sheet and the mode: it was produced under that mode, and
-                    // 「重新排版」 inside the preview has already had its say. Every slot it names is
-                    // therefore a manual position, which is the one reading under which the sheet
-                    // comes out as the window drew it.
-                    var arranged = placements != null && placements.Count > 0;
-                    var layout = SheetLayout.Arrange(
-                        template,
-                        Requests(views, legendModel, settings),
-                        arranged ? placements : readback.ManualRegions,
-                        arranged ? SheetLayoutMode.KeepManualPositions : mode);
-                    layout = layout.WithReportedIssues(sheetWriter.Inspect(layout, viewsBySlotKey, readback));
-                    result.Layout = layout;
-
-                    var sheetPlan = SheetAssemblyPlan.Build(
-                        layout,
-                        ReviewOutputNaming.Sheet(AreaSchemeName(document, package), SourcePlanName(document, package)),
-                        ReviewOutputNaming.SheetNumber(settings.SheetNumberPrefix, LevelName(document, package)),
-                        viewUniqueIds,
-                        package.SheetUniqueId,
-                        readback.Existing,
-                        titleBlock,
-                        sheetWriter.IsSheetNameTaken,
-                        sheetWriter.IsSheetNumberTaken);
-                    result.SheetPlan = sheetPlan;
-                    result.Layout = sheetPlan.Layout;
-
-                    var sheet = sheetWriter.Assemble(
-                        sheetPlan, package.PackageId, titleBlock, viewsBySlotKey, readback, notes, dryRun);
-                    result.Sheet = sheet;
-
-                    // Written back even when no legend was printed: the ids of legends the user has
-                    // since deleted have to stop being remembered, or the package carries them for
-                    // ever. A preview writes nothing at all — the views it made are about to be
-                    // rolled back, so their ids would name nothing.
-                    var updated = sheet.Remember(package).WithLegendViews(legendApplied.RememberedUniqueIds);
-                    if (!dryRun && (sheet.RequiresPackageUpdate || !SameIds(package.LegendViewUniqueIds, legendApplied.RememberedUniqueIds)))
-                    {
-                        using (var transaction = new Transaction(document, "更新防火檢討圖說紀錄"))
-                        {
-                            transaction.Start();
-                            new RevitReviewPackageRepository(document).Save(updated);
-                            transaction.Commit();
-                        }
-
-                        result.Package = updated;
-                        result.Saved = true;
                     }
 
                     if (dryRun)
@@ -341,6 +268,140 @@ namespace BuildingRegulationReview.FireReview
                     return result;
                 }
             }
+        }
+
+        // ---- the two halves of a run ---------------------------------------------------------
+
+        /// <summary>
+        /// 圖例: creates or updates the legend views inside the caller's transaction group
+        /// (ARCHITECTURE §6.2.14).
+        /// </summary>
+        /// <remarks>
+        /// Its own transaction, and committed before the sheet is assembled:
+        /// <see cref="RevitLegendWriter.Apply"/> deliberately does not open one — it has to be able
+        /// to run inside the group — and <see cref="RevitSheetWriter.Assemble"/> opens a group of its
+        /// own, which a transaction left open here would make illegal.
+        /// </remarks>
+        private static LegendApplyResult ApplyLegend(
+            Document document,
+            RevitLegendWriter legendWriter,
+            LegendUpdatePlan legendPlan,
+            LegendDrawing drawing,
+            LegendTemplateChoice host,
+            FireReviewDocumentResult result)
+        {
+            using (var transaction = new Transaction(document, "建立或更新防火檢討圖例"))
+            {
+                transaction.Start();
+                var applied = legendWriter.Apply(legendPlan, drawing, result.Package, host, result.Notes);
+                transaction.Commit();
+                return applied;
+            }
+        }
+
+        /// <summary>
+        /// 圖紙: works out the arrangement, carries it out, and records what came of it on
+        /// <paramref name="result"/> — <see cref="FireReviewDocumentResult.Layout"/>,
+        /// <see cref="FireReviewDocumentResult.SheetPlan"/>,
+        /// <see cref="FireReviewDocumentResult.Sheet"/> and, when the package's own record changed,
+        /// <see cref="FireReviewDocumentResult.Package"/> (ARCHITECTURE §6.2.14).
+        /// </summary>
+        /// <remarks>
+        /// Reads the legend half's output off <paramref name="result"/> rather than taking it apart
+        /// again as parameters: it is already there, and the one thing that must not be read from it
+        /// is the package, which this method itself replaces at the end.
+        /// </remarks>
+        /// <returns>
+        /// False when there was nothing to put on paper, in which case
+        /// <see cref="FireReviewDocumentResult.Blocked"/> says so and the caller rolls the run back.
+        /// </returns>
+        private static bool AssembleSheet(
+            Document document,
+            RevitSheetWriter sheetWriter,
+            DocumentationSettings settings,
+            SheetLayoutMode mode,
+            bool dryRun,
+            IReadOnlyDictionary<string, SheetRegion> placements,
+            FireReviewDocumentResult result)
+        {
+            var package = result.Package;
+            var notes = result.Notes;
+            var legendApplied = result.LegendApplied;
+
+            var titleBlock = sheetWriter.TitleBlocks.Decide(settings.TitleBlockTypeName);
+            var template = sheetWriter.TitleBlocks.Measure(
+                settings.Layout, sheetWriter.TitleBlocks.Pick(titleBlock), notes);
+
+            var views = Views(document, package, settings, legendApplied, notes);
+            if (views.Count == 0)
+            {
+                // Nothing to put on paper: no plan, no legend, no diagram. A sheet would still be
+                // created, named and numbered, and would be empty — so the run stops here instead,
+                // and the reasons are already in the notes.
+                result.Blocked = "這次沒有任何可以放上圖紙的視圖，因此沒有建立圖說圖紙；原因見下面的註記與需人工處理的項目。";
+                return false;
+            }
+
+            var viewsBySlotKey = views.ToDictionary(pair => pair.Key, pair => pair.Value.Id, StringComparer.Ordinal);
+            var viewUniqueIds = views.ToDictionary(pair => pair.Key, pair => pair.Value.UniqueId, StringComparer.Ordinal);
+
+            var readback = sheetWriter.Read(package, viewsBySlotKey, notes);
+
+            // An arrangement the user confirmed in 排版預覽 replaces both the positions read back off
+            // the sheet and the mode: it was produced under that mode, and 「重新排版」 inside the
+            // preview has already had its say. Every slot it names is therefore a manual position,
+            // which is the one reading under which the sheet comes out as the window drew it.
+            var arranged = placements != null && placements.Count > 0;
+            var layout = SheetLayout.Arrange(
+                template,
+                Requests(views, result.Legend, settings),
+                arranged ? placements : readback.ManualRegions,
+                arranged ? SheetLayoutMode.KeepManualPositions : mode);
+            layout = layout.WithReportedIssues(sheetWriter.Inspect(layout, viewsBySlotKey, readback));
+            result.Layout = layout;
+
+            var sheetPlan = SheetAssemblyPlan.Build(
+                layout,
+                ReviewOutputNaming.Sheet(AreaSchemeName(document, package), SourcePlanName(document, package)),
+                ReviewOutputNaming.SheetNumber(settings.SheetNumberPrefix, LevelName(document, package)),
+                viewUniqueIds,
+                package.SheetUniqueId,
+                readback.Existing,
+                titleBlock,
+                sheetWriter.IsSheetNameTaken,
+                sheetWriter.IsSheetNumberTaken);
+            result.SheetPlan = sheetPlan;
+            result.Layout = sheetPlan.Layout;
+
+            var sheet = sheetWriter.Assemble(
+                sheetPlan, package.PackageId, titleBlock, viewsBySlotKey, readback, notes, dryRun);
+            result.Sheet = sheet;
+
+            // What the window and the MCP tool report is the arrangement measured off the viewports
+            // Revit built, whenever there was anything to measure: a viewport's size is the view's
+            // extent divided by its scale, so the paper that was reserved is a statement about a
+            // sheet nobody built (RevitSheetWriter.Measure, 驗證清單 C-26).
+            result.Layout = sheet.MeasuredLayout ?? sheetPlan.Layout;
+
+            // Written back even when no legend was printed: the ids of legends the user has since
+            // deleted have to stop being remembered, or the package carries them for ever. A preview
+            // writes nothing at all — the views it made are about to be rolled back, so their ids
+            // would name nothing.
+            var updated = sheet.Remember(package).WithLegendViews(legendApplied.RememberedUniqueIds);
+            if (!dryRun && (sheet.RequiresPackageUpdate || !SameIds(package.LegendViewUniqueIds, legendApplied.RememberedUniqueIds)))
+            {
+                using (var transaction = new Transaction(document, "更新防火檢討圖說紀錄"))
+                {
+                    transaction.Start();
+                    new RevitReviewPackageRepository(document).Save(updated);
+                    transaction.Commit();
+                }
+
+                result.Package = updated;
+                result.Saved = true;
+            }
+
+            return true;
         }
 
         // ---- what goes in which slot ---------------------------------------------------------

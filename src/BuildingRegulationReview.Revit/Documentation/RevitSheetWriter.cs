@@ -360,7 +360,15 @@ public sealed class RevitSheetWriter
                 using (var transaction = new Transaction(_document, "排列圖說圖紙上的視埠"))
                 {
                     transaction.Start();
+
+                    // The scale is settled before anything is placed, and the sheet is measured
+                    // after: a viewport's size is its view's extent divided by the view's scale, so
+                    // placing one decides where the drawing sits and nothing about how big it comes
+                    // out (ViewScaleFit, 驗證清單 C-26).
+                    Rescale(plan, views, log);
                     Viewports(plan, sheet, packageId, views, log);
+                    log.Measured(Measure(plan, sheet, views));
+
                     if (transaction.Commit() != TransactionStatus.Committed)
                     {
                         group.RollBack();
@@ -482,6 +490,172 @@ public sealed class RevitSheetWriter
                 exception.Message,
                 sheet.SheetNumber));
         }
+    }
+
+    /// <summary>
+    /// Puts each fitted view at the 視圖比例 its slot needs, before any viewport is placed
+    /// (<see cref="ViewScaleFit"/>, 驗證清單 C-26).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Only the plan and the 區劃單線圖 are touched. The 圖例 is drawn at 1:1 on purpose — a
+    /// millimetre of <see cref="LegendDrawing"/> is a millimetre of paper
+    /// (<c>RevitLegendWriter.SetOneToOne</c>) — and rescaling it would shrink its geometry while
+    /// leaving its text the size it was, so a legend that prints too big is reported by the
+    /// measuring below rather than fixed here.
+    /// </para>
+    /// <para>
+    /// 不變 steps are rescaled too: the viewport is where it belongs, which says nothing about
+    /// whether what it shows fits. A slot the user moved is exempt without an exception for it —
+    /// its region is the one measured off their own viewport, so the fit lands on the scale the
+    /// view is already at (<see cref="SheetSlotPlacement.Manual"/>).
+    /// </para>
+    /// </remarks>
+    private void Rescale(
+        SheetAssemblyPlan plan,
+        IReadOnlyDictionary<string, ElementId> viewsBySlotKey,
+        SheetAssemblyResult.Builder log)
+    {
+        var rescaled = false;
+
+        foreach (var step in plan.ViewportSteps)
+        {
+            if (step.Change == SheetChange.Remove) continue;
+
+            var slot = plan.Layout.Slot(step.SlotKey);
+            if (slot is null || !IsFitted(slot.Kind)) continue;
+
+            // A view that cannot be found is reported by the step that needs it — Place and Move
+            // both say so — and saying it twice in different words reads like two problems.
+            var viewId = ViewFor(step, viewsBySlotKey);
+            if (viewId is null || _document.GetElement(viewId) is not View view) continue;
+
+            var printed = PrintedSizeOf(view);
+            if (printed is null) continue;
+
+            var fit = ViewScaleFit.Of(view.Scale, printed.Value.WidthMm, printed.Value.HeightMm, slot.Region);
+            if (fit is null) continue;
+
+            if (fit.IsChange && Apply(view, fit, log)) rescaled = true;
+
+            // Said whether or not the scale had to change: the coarsest scale this tool issues
+            // still being too fine is about the drawing, not about this run's arrangement.
+            if (!fit.Fits) log.Manual(fit.TooLargeFor(view.Name));
+        }
+
+        // Until the document is regenerated, the outlines Revit reports are the ones from before
+        // the rescale — and both placing and measuring go by them.
+        if (rescaled) _document.Regenerate();
+    }
+
+    /// <summary>
+    /// Whether this kind of slot has its view's scale fitted to the paper it was given.
+    /// </summary>
+    private static bool IsFitted(SheetSlotKind kind) =>
+        kind == SheetSlotKind.ReviewPlan || kind == SheetSlotKind.SingleLineDiagram;
+
+    /// <summary>
+    /// Writes the fitted scale and says what came of it. True only when the view is now at
+    /// <paramref name="fit"/>'s scale, which is what decides whether the document has to be
+    /// regenerated.
+    /// </summary>
+    /// <remarks>
+    /// The scale is read back rather than assumed: a view template holding 視圖比例 makes the
+    /// assignment a silent no-op rather than an error, which is the case 驗證清單 V-39 asks about.
+    /// </remarks>
+    private static bool Apply(View view, ViewScaleFit fit, SheetAssemblyResult.Builder log)
+    {
+        try
+        {
+            view.Scale = fit.Scale;
+        }
+        catch (RevitApplicationException)
+        {
+            log.Manual(fit.LockedFor(view.Name, view.Scale));
+            return false;
+        }
+
+        if (view.Scale != fit.Scale)
+        {
+            log.Manual(fit.LockedFor(view.Name, view.Scale));
+            return false;
+        }
+
+        log.Note(fit.NoteFor(view.Name));
+        return true;
+    }
+
+    /// <summary>
+    /// How big the view's own extent comes out on paper at the scale it is at now, in millimetres —
+    /// what <see cref="ViewScaleFit.Of"/> works from. Null when Revit has no outline to give, which
+    /// means there is nothing to fit rather than that something went wrong.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="View.Outline"/> is in paper space and in feet, so it is the printed size and not
+    /// the model's: the 1:1 content size is derived from it inside <see cref="ViewScaleFit"/>, which
+    /// is why the answer does not depend on the scale the view happens to be at when it is asked.
+    /// </remarks>
+    private static (double WidthMm, double HeightMm)? PrintedSizeOf(View view)
+    {
+        BoundingBoxUV outline;
+        try
+        {
+            outline = view.Outline;
+        }
+        catch (RevitApplicationException)
+        {
+            return null;
+        }
+
+        if (outline is null) return null;
+
+        return (
+            PlanUnits.FeetToMillimeters(outline.Max.U - outline.Min.U),
+            PlanUnits.FeetToMillimeters(outline.Max.V - outline.Min.V));
+    }
+
+    /// <summary>
+    /// The arrangement as the model now has it: every slot's region read off the viewport Revit
+    /// built, with the overlap and 超出邊界 checks run again over those numbers
+    /// (<see cref="SheetLayout.WithMeasuredRegions"/>, 驗證清單 C-26).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Runs on a preview too. The viewports exist until the transaction group is rolled back, so a
+    /// 排版預覽 that measures them is showing the sheet that would be produced rather than the paper
+    /// that was reserved — which is the whole point of previewing it.
+    /// </para>
+    /// <para>
+    /// What comes back never stops the run: <see cref="SheetAssemblyPlan.BlockedByLayout"/> was the
+    /// question asked before anything was built, and a sheet that now exists is reported honestly
+    /// rather than rolled back for failing a check it could only fail once it was built.
+    /// </para>
+    /// </remarks>
+    private SheetLayout Measure(
+        SheetAssemblyPlan plan,
+        ViewSheet sheet,
+        IReadOnlyDictionary<string, ElementId> viewsBySlotKey)
+    {
+        _document.Regenerate();
+
+        var measured = new Dictionary<string, SheetRegion>(StringComparer.Ordinal);
+
+        foreach (var step in plan.ViewportSteps)
+        {
+            if (step.Change == SheetChange.Remove || step.SlotKey is null) continue;
+
+            var viewId = ViewFor(step, viewsBySlotKey);
+            if (viewId is null || _document.GetElement(viewId) is not View view) continue;
+
+            // A slot with no viewport stays out of the dictionary and keeps the paper it was
+            // reserved, which is the only thing there is to say about a view Revit would not place.
+            var viewport = Find(sheet, view.UniqueId);
+            if (viewport is null) continue;
+
+            measured[step.SlotKey] = RegionOf(viewport);
+        }
+
+        return plan.Layout.WithMeasuredRegions(measured);
     }
 
     private void Viewports(

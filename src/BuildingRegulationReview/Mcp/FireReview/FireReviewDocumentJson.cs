@@ -210,6 +210,12 @@ namespace BuildingRegulationReview.Mcp.FireReview
             ["summary"] = layout.Summary,
             ["canBePlaced"] = layout.CanBePlaced,
             ["hasManualPositions"] = layout.HasManualPositions,
+
+            // Whether these regions were read off the viewports Revit built or are the paper that
+            // was reserved for them: the two differ whenever a view's extent divided by its scale
+            // is not the size of its slot, so an agent checking the arrangement has to be able to
+            // tell which it is looking at (驗證清單 C-26).
+            ["isMeasured"] = layout.IsMeasured,
             ["paperWidthMm"] = layout.Template.PaperWidthMm,
             ["paperHeightMm"] = layout.Template.PaperHeightMm,
             ["slots"] = new JsonArray(layout.Slots.Select(slot => (JsonValue)new JsonObject
