@@ -4134,6 +4134,138 @@ diagram `316672` `449.9169999999999, 11.319405318083469, 104.13800000000006 × 7
 
 ---
 
+## 第 29 輪：2026-11-03 C-34～C-37 修正的部署後實機驗證（原始檔 `建築防火檢討1.rvt`）
+
+本輪驗的是第 28 輪 code review 找到的四項修正，程式在 commit `c62079f`
+「修 code review 的 C-34～C-37：沒有圖紙的執行一律整趟不留，重排註記不再說謊」，
+`4393074` 只補了 log.md 第 28 輪、程式碼與 `c62079f` 相同。
+
+部署由**使用者自己雙擊 `scripts\redeploy.bat`**（帶 `-WaitForRevit`、不帶 `-SkipBuild`，
+從當前原始碼重建）。驗證前確認過三件事：`%APPDATA%\Autodesk\Revit\Addins\2024\BuildingRegulationReview\`
+下七個 DLL 的時間戳都是 **2026-11-03 01:51**（`McpBridge\` 是 01:51:18）；`revit_status` 的
+`recentCalls` 為空 ＝ 外掛全新載入 ＝ Revit 已重開；bridge 隨本 session 重啟而換到新的 `Mcp.dll`。
+Revit 2024 build 24.3.50.51，作用中視圖 `332394`（FL2 圖例繪圖視圖）。
+
+套件與基線都與第 28 輪結尾逐位元相同：FL2 `7f463a20-…`（`Reviewed`、`boundaryRevision` 12）、
+FL3 `92f834e5-…`（`Reviewed`、`sheet:null`、`legends:[]`）、FL1 `c42c34fd-…`（`Stale`，全程未碰）。
+
+### 一、C-34 ✅ 通過（`dryRun=true`）：計畫阻斷不再回報成功
+
+配方 `fire_review_document_run`：`packageId=92f834e5-7a74-4502-b252-37f77520ce5c`（**FL3**）、
+`paperWidthMm=400`、`paperHeightMm=200`、`dryRun=true`、`lineLimit=60`。
+FL3 的圖框量不出紙張尺寸，所以這組參數真的會被用來排版（側欄 **80.56 mm**）。
+
+逐字結果（與第 28 輪同一配方的對照寫在括號裡）：
+
+- `report.isBlocked`：**`true`**（第 28 輪：`false` ← 這就是 C-34 的病徵）
+- `report.headline`：**「正式產生時會停下來、不會寫入模型：圖紙排版有必須先處理的問題，詳見下面的排版問題清單」**
+- 「模型變更」區塊只剩一行：「這是預覽：模型沒有任何變更，上面寫的是正式產生時會做的事。」
+  —— **「已更新這個工作包記住的圖例視圖與圖紙。」已不再出現**（第 28 輪會出現）。
+- 「註記」兩行：「圖紙排版有必須先處理的問題，這次不建立也不更新圖紙。」、
+  「建立圖例「防火區劃_FL3_防火檢討圖例」。」 —— 第 28 輪這裡寫的是
+  「更新圖例「防火區劃_FL2_防火檢討圖例」的內容。」（**跑 FL3 卻講 FL2 的圖例**，已不再發生）。
+- `produced.sheet`：`isStopped:true`、`isRolledBack:false`、`blockedByLayout:true`、
+  `blockedByMeasuredLayout:false`、`created:false`、`uniqueId:null`、
+  `fatalError:"圖紙排版有必須先處理的問題，詳見下面的排版問題清單"`。
+- `produced.saved:false`、`produced.isComplete:false`、`layout.isMeasured:false`、`canBePlaced:false`。
+- 兩項 `DoesNotFit`／`Blocking`：圖例「只分到 80.6 × 148.5 mm，內容需要 80 × 158 mm」、
+  單線圖「只分到 80.6 × 23.5 mm，內容需要 40 × 25 mm」。
+
+附帶行為變化：`isBlocked:true` 現在會讓 MCP 以**錯誤**（`<error>` ＋ headline）回傳整份報告，
+報告內容完整不受影響。這是 C-34 的必然結果，不是迴歸。
+
+### 二、C-34 ✅ 通過（`dryRun=false`）：模型零殘留，兩個 MCP 交叉確認
+
+同一配方改 `dryRun=false`：
+
+- `report.headline`：**「沒有寫入這次的圖說，模型沒有變更：圖紙排版有必須先處理的問題，詳見下面的排版問題清單」**、
+  `isBlocked:true`、`isPreview:false`。
+- 「模型變更」區塊：**「沒有產生圖說，模型沒有留下這次的變更。」**（交接檔預期的那一句，逐字命中）
+- `produced.saved:false`、`isComplete:false`；`sheet` 的五個旗標與第一節相同。
+
+模型殘留用兩個獨立來源查核，都是零：
+
+1. `fire_review_document_get_output`（FL3）：`sheet:null`、`legends:[]`、`missingLegendUniqueIds:[]`、
+   `remembered.sheetUniqueId:null`、`remembered.legendViewUniqueIds:[]`。
+2. 另一個外掛的 `revit-mcp` `get_all_views`：全專案 **59 個視圖**，沒有
+   `防火區劃_FL3_防火檢討圖例`、也沒有 `elementId 333662`（＝ 報告裡那個被復原的圖例）。
+   繪圖視圖只剩 `321675`、`316672`、`332394`、`322277`，圖紙只剩 `332577`。
+
+→ ARCHITECTURE §6.2.18 的「圖說要嘛是一張讀得懂的圖紙、要嘛整趟不留」在計畫阻斷這條路上成立。
+
+### 三、C-36 ✅ 通過
+
+第一節那次 `dryRun=true` 的計畫阻斷回 `produced.sheet.isPreview:` **`true`**
+（第 28 輪同一配方是 `false`，讀起來像一次失敗的正式執行）；第二節 `dryRun=false` 回 `false`。
+兩個方向都對。
+
+### 四、C-35 部分可驗：FL2 走到「空間有變」那一支，字串已換新；夾住那一支仍無法重現
+
+FL2 的註記這一輪印出
+「有視埠量回來的實際尺寸超出原本配給它的欄位，已依量回的尺寸重新排版一次才製作圖紙；
+**檢討平面圖分到的空間因此改變**，它的比例也跟著重新計算。」
+第 25 輪同一句是「…檢討平面圖分到的**寬度因此變窄**，它的比例也跟著重新計算。」（本檔第 3774 行）。
+字串換掉 ＝ `GivesRescaledContentDifferentRoomThan` 這個二選一真的接上了，且 FL2 選到的是「有變」那一支
+（FL2 的側欄沒被 `ceiling` 夾住，所以這一支成立、註記為真）。
+
+**夾住那一支（「空間沒有因此改變，它的比例也維持原樣」）本專案仍踩不到**，維持「無法實機重現、
+靠 `SheetLayoutTests` 的 4 項單元測試守門」，不為了驗它去改模型或改測試（使用者第 26 輪已決定）。
+
+### 五、FL2 回歸 ✅ 與基線逐位元相同
+
+`packageId=7f463a20-…`、`relayout=true`、不給紙張參數、`lineLimit=60`，`dryRun` 兩個值各一次。
+
+- `dryRun=true`：`isBlocked:false`、`isPreview:true`、headline
+  「試算結果（模型未變更）：未變更 4 項、需人工處理 2 項。」、`layout.isMeasured:true`、`issues:[]`。
+- `dryRun=false`：headline **「未變更 4 項、需人工處理 2 項。」**、`isComplete:true`、`created:false`、
+  更新既有圖紙 `332577`（`uniqueId cbd36a6b-…-00051321`）、`legend.created:false`、`saved:false`。
+- 「逐項結果」四行全是「未變更」；「需人工處理」仍是既有那兩項（沒有圖例視圖可複製、A0 圖框讀不出紙張尺寸）。
+- 跑完 `get_output`（FL2）三個視埠**逐位元等於基線**：plan `317184`
+  `13.457258621534834, 213.88614248432066, 308.05748275693037 × 166.2277150313587`、legend `332394`
+  `332.972, 262.10271742734005, 338.02799999999996 × 155.98000000000002`、diagram `316672`
+  `449.9169999999999, 11.319405318083469, 104.13800000000006 × 75.54662421851313`；
+  圖例 `lineCount=33`、`swatchCount=11`；圖框 `A0 : A0`。
+
+→ C-34 的修法沒有動到正常路徑。
+
+### 六、C-33 ❌ 仍在，而且範圍跟著 C-34 擴大到計畫阻斷這條路（未修）
+
+第二節那次 `dryRun=false` 的同一份報告裡：
+
+- 「模型變更」說「沒有產生圖說，模型沒有留下這次的變更。」（真）
+- 但 `produced.legend` 是 `created:true`、`viewElementId:"333662"`、
+  `viewUniqueId:"a8c245c6-71f9-4e69-8ada-abbfac456151-0005175e"`、
+  `rememberedUniqueIds:["a8c245c6-…-0005175e"]`，而「註記」寫「建立圖例「防火區劃_FL3_防火檢討圖例」。」
+
+那個圖例已被整趟復原、模型裡不存在（第二節兩個 MCP 都查無）。這與 C-33 在第 27 輪於**量回阻斷**那條路
+記到的病徵是同一件事（當時是 `viewElementId 332854`），不是新缺陷：**C-34 把計畫阻斷也改成整趟復原之後，
+C-33 就跟著在這條路上出現**，所以 C-33 的「重現方式」要多記一筆（FL3 ＋ `400×200`）。
+
+這條路上的病徵比第 27 輪輕一些：阻斷時這份報告**沒有**「逐項結果」區塊，所以「已新增圖紙…」
+「已新增視埠…」那四行沒出現，殘留的只有 `produced.legend` 的三個欄位與「註記」那句「建立圖例…」。
+模型與判定都正確，**只影響報告可讀性**：代理若照 `produced.legend.viewElementId` 去開視圖會開到不存在的元素。
+要不要修仍由使用者決定（C-33 原本就登記為未修）。
+
+### 七、Revit 現況（本輪動過模型的只有第二、五節那兩次 `dryRun=false`，淨結果為零變更）
+
+- 模型 `C:\Users\User\Desktop\建築防火檢討\建築防火檢討1.rvt`，`isModified:true`、**未存檔**
+  （本輪開始時就已是 `true`，不是本輪造成的；FL2 那次 `dryRun=false` 的淨結果是「未變更 4 項」）。
+- 圖紙／視埠／圖例全部等於基線，見第五節。FL3 仍完全沒有圖說產出。
+- 平面圖 `317184` 仍 1:300、單線圖 `316672` 仍 1:500（`get_all_views` 確認）。
+- 全程未跑 `fire_review_run`、未用 `fire_review_set_parameters`、未碰 FL1（1.1 run 保留給 V-37 第 5 項）。
+
+### 八、本輪沒做到的
+
+- **C-35 夾住那一支、C-32 的 (b)(c)**（使用者第 26 輪決定不做）→ FL3 產不出圖說、V-38 ⑦ 驗不到。
+- **C-30 的 (a)、C-33 未修**（C-33 本輪在計畫阻斷這條路上重現，見第六節）；
+  P6（MCP 紙張參數的 null 語意）仍待使用者決定。
+- V-38 ⑤、V-39 ①：仍要先建視圖樣板，使用者決定暫不建。
+- V-39 ③④、V-40 其餘五項、V-41～V-43、V-44、V-46 全未驗；V-45 其餘九項未驗
+  （面板端的兩個紙張欄位與 `SheetLayoutPreviewWindow` 只做過程式審查，沒有人工操作面板）。
+- 第 79 條之 1 仍未能逐字核對（`taiwan-building-code` 取不到本文）。
+
+---
+
 ## 附註：以下**不是**驗證項目，是待決定的事
 
 放在這裡只為了不讓它們混進上面的清單。這幾項都**不必開 Revit**，是要不要改的決定：
