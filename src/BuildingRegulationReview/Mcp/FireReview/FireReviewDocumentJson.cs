@@ -180,6 +180,13 @@ namespace BuildingRegulationReview.Mcp.FireReview
                     ["isPreview"] = sheet.IsPreview,
                     ["isRolledBack"] = sheet.IsRolledBack,
                     ["isStopped"] = sheet.IsStopped,
+
+                    // 計畫階段就擋下來的排版問題，和圖紙做出來、量過才知道不合，是兩件事，代理要能
+                    // 分得出自己讀到的是哪一種：前者在任何東西被建立之前就測得到，整趟不會開始；
+                    // 後者只有量回的排版看得到（配給的紙張容不容得下，要做出來才知道），會讓已經做好
+                    // 的圖紙整批復原（驗證清單 C-32）。兩個都是 false 而 isStopped 為真，就是別的原因。
+                    ["blockedByLayout"] = plan?.BlockedByLayout,
+                    ["blockedByMeasuredLayout"] = sheet.BlockedByMeasuredLayout,
                     ["fatalError"] = sheet.FatalError,
                     ["failedCount"] = sheet.FailedCount,
                     ["problems"] = JsonValue.Array(sheet.Problems.Select(item => item.Text))

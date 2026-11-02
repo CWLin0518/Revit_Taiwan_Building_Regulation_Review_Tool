@@ -413,7 +413,8 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 - **排列視埠的那個交易裡還做兩件事：先調視圖比例、後量回真實尺寸**（2026-11-01 補，見 §6.2.15）。
   順序是必要的——視埠的大小＝視圖範圍 ÷ 視圖比例，所以比例沒定下來就放上去，等於把一個錯大小的框
   放在對的中心點上。`Rescale` → `Viewports` → `Measure`，`Measure` 的結果經
-  `SheetAssemblyResult.Builder.Measured` 帶出去。
+  `SheetAssemblyResult.Builder.Measured` 帶出去。**量回的那份排版同時決定這一趟留不留得下來**
+  （2026-11-02 補，見 §6.2.18）：放不下就整批復原，不再「照樣寫進去再回報有問題」。
 - **組裝可能跑兩趟**（2026-11-02 補，見 §6.2.17）：use case 在正式組裝前先跑一趟 `dryRun=true` 的
   量測趟，量回的尺寸裝不進欄位時用重排後的版面重建計畫再正式跑一次。`Assemble` 本身不知道這件事，
   跑兩趟由 `FireReviewDocumentModel.AssembleSheet` 編排。
@@ -874,6 +875,42 @@ A1 樣板留給側欄 248.14 mm，1:1 繪製、刻意不調比例的圖例量回
   不讓使用者只看到比例莫名其妙又變了。
 - **不處理 C-30**。這套修法讓「量回來才發現不合」少發生，但「比例變更不計入逐項結果」與
   「回傳沒把『計畫通過』和『做出來才知道不合』分開」是另外兩件事。
+  （**2026-11-02 補**：後者已在 §6.2.18 處理，前者仍未修。）
+
+#### 6.2.18 量回來放不下時整趟不留（C-32 的 (a)，2026-11-02）
+
+§6.2.17 多跑的那一趟量測只重排**一次**，所以第二趟量到的超寬沒有人處理；而 §6.2.5 的
+`Measure` 當時明文宣告「量回的版面永不阻斷執行」。兩件事相乘的後果在 V-38 第 25 輪重驗時暴露：
+平面圖配給 315 mm、量回 341.47 mm（量回的外框含裁剪留白，留白不隨比例縮小），`canBePlaced:false`
+加兩個 `Blocking`，`dryRun=false` 卻照樣寫進模型，還回報 `isStopped:false`、`isComplete:true`、
+「更新 4 項」，把使用者手排的視埠位置覆蓋掉。
+
+使用者選定**先只做止血**：讓量測趟發現的阻斷真的擋下寫入。**(b) 把裁剪留白納入 `ViewScaleFit`
+的估算、(c) 允許第二趟重排都沒有做**，所以 V-38 ① 預期仍不通過——只是從「寫出壞圖紙」變成
+「明確被擋下」。
+
+- **問題在哪裡發現，就在哪裡擋下**（`RevitSheetWriter.Assemble`）：量完之後、`group.Assimilate()`
+  之前再問一次「量回來的這份排版放得下嗎」（`measuredLayout.IsMeasured && !CanBePlaced`）。
+  放不下就把每一項阻斷寫進註記、把自己的 transaction group 復原。計畫階段的
+  `plan.BlockedByLayout` 照舊擋在最前面，兩道關問的是同一個問題、對著不同時刻的事實。
+- **`dryRun` 不受影響**，而且**必須**不受影響：§6.2.17 的量測趟就是一次 `dryRun`，它要的正是
+  「量到放不下」這個答案。`dryRun` 照舊回 `Preview()` 並帶著 `MeasuredLayout`，由呼叫端把它說成
+  「正式產生時會停下來」。
+- **新出口 `SheetAssemblyResult.Builder.BlockedByMeasured`**：`IsRolledBack` 為真（圖紙真的做出來
+  過才被否決，不是「從未動過模型」），而且是**唯一會帶著 `MeasuredLayout` 的復原**——使用者要
+  處理的數字是量回的那一組，丟掉它就只剩一句「組裝失敗」。
+- **整趟不留，圖例也不留**（`FireReviewDocumentModel.AssembleSheet`）：看到
+  `sheet.BlockedByMeasuredLayout` 就寫 `result.Blocked` 並回 false，外層 `TransactionGroup` 連
+  §6.2.14 已 commit 的圖例一起復原。圖說要嘛是一張讀得懂的圖紙、要嘛整趟不留；留下一個沒有圖紙的
+  圖例，使用者還得自己去判斷它是哪一次的。`result.Layout` 在回 false **之前**就設成量回的版面，
+  報告的「圖紙排版」區塊才有數字可寫。
+- **「計畫通過」與「做出來才知道不合」分成兩個旗標**（C-30 的 (b)）：
+  `SheetAssemblyResult.BlockedByMeasuredLayout` 與計畫層的 `SheetAssemblyPlan.BlockedByLayout`
+  並存不合併，MCP 的 `produced.sheet` 兩個都回（`blockedByLayout`、`blockedByMeasuredLayout`）。
+  兩個都 false 而 `isStopped` 為真，就是別的原因（Revit 拒絕提交、找不到圖紙）。
+- **headline 說得出是哪一種**：`dryRun` 時說「會造成…正式產生時會停下來、不會寫入模型」，
+  正式執行時說「造成…因此沒有寫入這次的圖說，模型沒有變更」，兩句都指向報告的「圖紙排版」清單，
+  那裡每一項阻斷都帶著自己的處理建議。
 
 ### 6.3 待定
 

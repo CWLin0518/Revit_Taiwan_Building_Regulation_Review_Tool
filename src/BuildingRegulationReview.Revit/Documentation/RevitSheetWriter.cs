@@ -339,6 +339,7 @@ public sealed class RevitSheetWriter
             try
             {
                 ViewSheet? sheet;
+                SheetLayout? measuredLayout = null;
                 using (var transaction = new Transaction(_document, "建立或更新圖說圖紙"))
                 {
                     transaction.Start();
@@ -367,7 +368,8 @@ public sealed class RevitSheetWriter
                     // out (ViewScaleFit, 驗證清單 C-26).
                     Rescale(plan, views, log);
                     Viewports(plan, sheet, packageId, views, log);
-                    log.Measured(Measure(plan, sheet, views));
+                    measuredLayout = Measure(plan, sheet, views);
+                    log.Measured(measuredLayout);
 
                     if (transaction.Commit() != TransactionStatus.Committed)
                     {
@@ -379,9 +381,27 @@ public sealed class RevitSheetWriter
                 if (dryRun)
                 {
                     // Nothing of a preview may survive it, the sheet included: the user asked what
-                    // would happen, not for a sheet they then have to delete.
+                    // would happen, not for a sheet they then have to delete. A preview that
+                    // measured a blocked arrangement still comes back as a preview — the answer to
+                    // 「會發生什麼事」 is in the measurement it carries, and the caller is what turns
+                    // that into 「正式產生會停下來」 (驗證清單 C-32).
                     group.RollBack();
                     return log.Preview();
+                }
+
+                // 驗證清單 C-32: what the measurement found cannot be reported and then written
+                // anyway. The plan was unblocked — that was checked before anything was built — so a
+                // blocking issue here is one only the built sheet could show: a viewport that came
+                // out wider than the paper reserved for it runs off the sheet or over its
+                // neighbour, and the arrangement on the paper is not the one the plan describes.
+                // Keeping it would leave the user a sheet to repair while the run called itself
+                // done, and would overwrite viewport positions they had placed by hand.
+                if (measuredLayout is not null && measuredLayout.IsMeasured && !measuredLayout.CanBePlaced)
+                {
+                    foreach (var issue in measuredLayout.BlockingIssues) log.Note(issue.Text);
+
+                    group.RollBack();
+                    return log.BlockedByMeasured("視埠實際做出來的尺寸造成圖紙排版有必須先處理的問題");
                 }
 
                 if (group.Assimilate() != TransactionStatus.Committed)
@@ -627,9 +647,13 @@ public sealed class RevitSheetWriter
     /// that was reserved — which is the whole point of previewing it.
     /// </para>
     /// <para>
-    /// What comes back never stops the run: <see cref="SheetAssemblyPlan.BlockedByLayout"/> was the
-    /// question asked before anything was built, and a sheet that now exists is reported honestly
-    /// rather than rolled back for failing a check it could only fail once it was built.
+    /// What comes back is also what decides whether the run may be kept
+    /// (<see cref="SheetAssemblyResult.BlockedByMeasuredLayout"/>, 驗證清單 C-32).
+    /// <see cref="SheetAssemblyPlan.BlockedByLayout"/> is the question asked before anything was
+    /// built and this is the same question asked of the sheet that was: a blocking issue found here
+    /// rolls the assembly back, because a viewport that came out off the paper or over its neighbour
+    /// is not a sheet to hand over as done. A <c>dryRun</c> is unaffected — it rolls itself back
+    /// either way, and its measurement is what tells the user what a real run would hit.
     /// </para>
     /// </remarks>
     private SheetLayout Measure(

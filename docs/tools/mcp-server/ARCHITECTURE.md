@@ -207,6 +207,8 @@ HTTP 200 application/json
 
 `fire_review_document_run` 在 **`dryRun=true` 時不回傳圖例的 id**：`produced.legend` 的 `viewUniqueId` 與 `viewElementId` 為 null、`rememberedUniqueIds` 為空陣列（`hasView`、`created`、`failure` 照常）。圖例是先建立並提交、最後才由外層交易群組整批復原的，所以試跑結束後那些 id 指向已經不存在的元素；圖紙那邊本來就不帶 id，兩者現在一致。要拿得到 id 就跑 `dryRun=false`，或事後用 `fire_review_document_get_output` 讀模型現狀。
 
+`fire_review_document_run` 的 `produced.sheet` 用**兩個旗標**分辨圖說被擋在哪一個階段（2026-11-02，C-32／C-30 的 (b)）：`blockedByLayout` 是**計畫**階段就測得到的排版問題，任何東西被建立之前整趟就不會開始；`blockedByMeasuredLayout` 是圖紙真的做出來、把視埠量回來才知道放不下（視埠大小＝視圖範圍 ÷ 視圖比例，配給多少紙與實際做出來多大是兩回事），這時已經做好的圖紙會**整批復原、連圖例一起**，`isRolledBack` 與 `isStopped` 為真而 `produced.layout` 留著量回的那組數字給代理看。兩個旗標都 false 而 `isStopped` 為真，就是別的原因（Revit 拒絕提交、找不到圖紙）。`dryRun=true` 時量到放不下**不會**變成復原（試跑本來就不留痕跡），而是 `blockedByMeasuredLayout=true` 加上 headline 講明「正式產生時會停下來」。
+
 三個工具的 `lineLimit` 傳 **0** 表示「只要行數不要內容」：每一塊回空的 `lines` 與 `truncated=true`，`lineCount` 照樣說出全部有幾行，用來先看報告有多大。
 
 `fire_review_document_check` 與 `_document_run` 的**圖說設定參數**是面板「圖說設定」那一組欄位的代理版，兩個工具開的是同一組十個，全部可省略（省略就是 `DocumentationSettings` 的預設值）：`textHeightMm`（0.5～20，預設 2.5）、`areaDecimals`（0～4，預設 2）、`sheetNumberPrefix`（不可空白，預設 `FR`）、`legendMaxWidthMm`（40～2000 或 null＝依圖框樣板側欄）、`maxRowLines`（0＝不限行數，最多 20）、`titleBlockTypeName`、`legendTemplateName`（兩者 null＝由專案決定／不套用）、`includeSingleLineDiagram`（預設 true）、`paperWidthMm`／`paperHeightMm`（50～2000，預設 A1 的 841／594；**圖框讀得出圖紙寬高時以圖框量到的為準**，讀不出來才用這兩個值並在註記裡說明——見 fire-review ARCHITECTURE §6.2.16）。

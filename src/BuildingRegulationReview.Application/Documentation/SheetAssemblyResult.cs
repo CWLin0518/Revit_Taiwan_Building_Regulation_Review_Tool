@@ -109,7 +109,9 @@ public sealed class SheetAssemblyResult
     /// <summary>
     /// The arrangement as the viewports came out, measured off the sheet before a <c>dryRun</c> was
     /// rolled back (<see cref="SheetLayout.WithMeasuredRegions"/>). Null when there was nothing to
-    /// measure: a run that never reached a sheet, or one that was undone.
+    /// measure: a run that never reached a sheet, or one that was undone — except the rollback that
+    /// happened <em>because</em> of what was measured, which keeps it
+    /// (<see cref="Builder.BlockedByMeasured"/>, <see cref="BlockedByMeasuredLayout"/>).
     /// </summary>
     /// <remarks>
     /// Beside <see cref="SheetAssemblyPlan.Layout"/> rather than instead of it, because the two
@@ -154,6 +156,20 @@ public sealed class SheetAssemblyResult
 
     /// <summary>True when there is no sheet to show for this run, whatever the reason.</summary>
     public bool IsStopped => FatalError is not null;
+
+    /// <summary>
+    /// True when the arrangement measured off the viewports Revit built has something that must be
+    /// dealt with first — an answer only building the sheet could give (驗證清單 C-32).
+    /// </summary>
+    /// <remarks>
+    /// Beside <see cref="SheetAssemblyPlan.BlockedByLayout"/> rather than folded into it, because
+    /// the two are found out at different moments and a caller has to be able to tell them apart:
+    /// that one is a judgement about paper nobody has used yet and stops the run before it starts,
+    /// this one is about a sheet that was built, measured and then refused. A plan can pass and this
+    /// still be true — a viewport's size is the view's extent over its scale, so a slot is a
+    /// reservation and what lands in it is whatever size it comes out (<see cref="ViewScaleFit"/>).
+    /// </remarks>
+    public bool BlockedByMeasuredLayout => MeasuredLayout is not null && MeasuredLayout.IsMeasured && !MeasuredLayout.CanBePlaced;
 
     /// <summary>
     /// True when the model was deliberately left untouched — a <c>dryRun</c>. The steps below are
@@ -364,6 +380,17 @@ public sealed class SheetAssemblyResult
         public SheetAssemblyResult RolledBack(string reason) => new SheetAssemblyResult(
             _packageId, null, false, false,
             _items, AllNotes, AllManual, Reason(reason), true, false);
+
+        /// <summary>
+        /// The sheet was built, measured, and what came out cannot stand: the measured arrangement
+        /// has something that must be dealt with first (驗證清單 C-32). Undone like any other
+        /// failure, and the one rollback that keeps its measurement — the numbers the user has to
+        /// act on are the measured ones, and the reason given points at them
+        /// (<see cref="BlockedByMeasuredLayout"/>).
+        /// </summary>
+        public SheetAssemblyResult BlockedByMeasured(string reason) => new SheetAssemblyResult(
+            _packageId, null, false, false,
+            _items, AllNotes, AllManual, Reason(reason), true, false, _measuredLayout);
 
         /// <summary>
         /// The run never started — the layout has something that must be dealt with first

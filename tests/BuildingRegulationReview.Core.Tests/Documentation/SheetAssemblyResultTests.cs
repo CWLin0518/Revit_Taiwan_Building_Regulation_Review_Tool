@@ -455,4 +455,108 @@ public sealed class SheetAssemblyResultTests
         Assert.Null(Builder(BlockedPlan()).Stopped("圖紙排版有必須先處理的問題").MeasuredLayout);
         Assert.Null(SheetAssemblyResult.Nothing(PackageId).MeasuredLayout);
     }
+
+    // ---- 驗證清單 C-32 -------------------------------------------------------------------------
+
+    /// <summary>
+    /// A viewport that came out bigger than the paper reserved for it is found out by measuring, and
+    /// the run it belongs to has to be undone rather than reported as done: the plan passed, so
+    /// nothing before the sheet was built could have said no.
+    /// </summary>
+    [Fact]
+    public void A_sheet_that_measures_out_blocked_is_undone_and_keeps_the_measurement_that_said_so()
+    {
+        var builder = Builder(MeasuredIntoTrouble(out var measured));
+        builder.Sheet(SheetId, created: true);
+        builder.Did(SheetChange.Create, "圖紙「面積配置_1F_防火檢討圖說」");
+        builder.Did(SheetChange.Create, "視埠「檢討平面圖」");
+        builder.Measured(measured);
+
+        var result = builder.BlockedByMeasured("視埠實際做出來的尺寸造成圖紙排版有必須先處理的問題");
+
+        Assert.True(result.BlockedByMeasuredLayout);
+        Assert.True(result.IsRolledBack, "圖紙已經做出來才被否決，所以是復原，不是「從未動過模型」");
+        Assert.True(result.IsStopped);
+        Assert.False(result.IsComplete);
+        Assert.False(result.IsPreview);
+        Assert.Null(result.SheetUniqueId);
+        Assert.False(result.RequiresPackageUpdate);
+
+        // The numbers the user has to act on are the measured ones, so this is the one rollback that
+        // does not throw its measurement away.
+        Assert.Same(measured, result.MeasuredLayout);
+        Assert.Equal(
+            "圖說圖紙組裝失敗，已全部復原，模型沒有任何變更：視埠實際做出來的尺寸造成圖紙排版有必須先處理的問題",
+            result.Summary);
+    }
+
+    /// <summary>
+    /// 計畫階段擋下來和做出來才知道不合是兩件事, and a caller reading one flag must not be told the
+    /// other: a plan that passed every check still produces a sheet that cannot stand, and a plan
+    /// blocked before anything was built never got as far as measuring.
+    /// </summary>
+    [Fact]
+    public void Being_blocked_by_the_plan_and_being_blocked_by_what_was_measured_are_told_apart()
+    {
+        var blockedPlan = Builder(BlockedPlan()).Stopped("圖紙排版有必須先處理的問題");
+
+        Assert.True(blockedPlan.IsStopped);
+        Assert.False(blockedPlan.BlockedByMeasuredLayout, "計畫就擋下來的執行沒有量到任何東西");
+
+        // Nothing measured, or measured and clean: neither is this kind of failure.
+        Assert.False(Builder(Plan()).Complete().BlockedByMeasuredLayout);
+        Assert.False(Builder(Plan()).RolledBack("Revit 無法提交視埠的排列。").BlockedByMeasuredLayout);
+        Assert.False(SheetAssemblyResult.Nothing(PackageId).BlockedByMeasuredLayout);
+
+        var clean = Builder(Plan());
+        clean.Measured(Plan().Layout.WithMeasuredRegions(new Dictionary<string, SheetRegion>
+        {
+            ["plan"] = Plan().Layout.Slot("plan")!.Region
+        }));
+
+        Assert.False(clean.Complete().BlockedByMeasuredLayout, "量過而且量得下的排版不是這種失敗");
+    }
+
+    /// <summary>
+    /// A <c>dryRun</c> that measured a blocked arrangement is still a preview — it changed nothing —
+    /// but it has to carry the finding, because「正式產生會停下來」is the answer the user asked for.
+    /// </summary>
+    [Fact]
+    public void A_preview_that_measured_a_blocked_arrangement_says_so_without_claiming_to_have_failed()
+    {
+        var builder = Builder(MeasuredIntoTrouble(out var measured));
+        builder.Did(SheetChange.Create, "視埠「檢討平面圖」");
+        builder.Measured(measured);
+
+        var preview = builder.Preview();
+
+        Assert.True(preview.IsPreview);
+        Assert.False(preview.IsRolledBack, "試跑沒有動過模型，不得說「已全部復原」");
+        Assert.False(preview.IsStopped);
+        Assert.True(preview.BlockedByMeasuredLayout);
+        Assert.Same(measured, preview.MeasuredLayout);
+    }
+
+    /// <summary>
+    /// The plan both tests build on, with a measurement that overflows the paper: the plan's own
+    /// layout has nothing wrong with it, and the arrangement read back off the sheet does.
+    /// </summary>
+    private static SheetAssemblyPlan MeasuredIntoTrouble(out SheetLayout measured)
+    {
+        var plan = Plan();
+        Assert.True(plan.Layout.CanBePlaced, "計畫的排版必須是過得了的，這幾個斷言才是在測量回來的那一份");
+        Assert.False(plan.BlockedByLayout);
+
+        measured = plan.Layout.WithMeasuredRegions(new Dictionary<string, SheetRegion>
+        {
+            // Wider than any sheet this template describes: the viewport Revit built ran off the
+            // paper, which is the shape 驗證清單 C-32 was found in (配給 315、量回 341.47).
+            ["plan"] = new SheetRegion(-108.67, 79.75, 642.2, 434.49)
+        });
+
+        Assert.True(measured.IsMeasured);
+        Assert.False(measured.CanBePlaced, "量回來的這一份必須是放不下的");
+
+        return plan;
+    }
 }

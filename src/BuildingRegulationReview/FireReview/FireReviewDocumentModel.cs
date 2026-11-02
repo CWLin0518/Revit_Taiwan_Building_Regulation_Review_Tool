@@ -233,7 +233,9 @@ namespace BuildingRegulationReview.FireReview
 
                     if (!AssembleSheet(document, sheetWriter, settings, mode, dryRun, placements, result))
                     {
-                        // Nothing to put on paper, and AssembleSheet has already said why.
+                        // No 圖說 may be kept — nothing to put on paper, or the sheet that was built
+                        // measured out unusable — and AssembleSheet has already said why. The whole
+                        // group goes, so the legend printed above is undone with it (驗證清單 C-32).
                         group.RollBack();
                         return result;
                     }
@@ -312,7 +314,8 @@ namespace BuildingRegulationReview.FireReview
         /// is the package, which this method itself replaces at the end.
         /// </remarks>
         /// <returns>
-        /// False when there was nothing to put on paper, in which case
+        /// False when no 圖說 may be kept — there was nothing to put on paper, or the sheet was
+        /// built and what was measured off it cannot stand (驗證清單 C-32) — in which case
         /// <see cref="FireReviewDocumentResult.Blocked"/> says so and the caller rolls the run back.
         /// </returns>
         private static bool AssembleSheet(
@@ -414,6 +417,22 @@ namespace BuildingRegulationReview.FireReview
             // extent divided by its scale, so the paper that was reserved is a statement about a
             // sheet nobody built (RevitSheetWriter.Measure, 驗證清單 C-26).
             result.Layout = sheet.MeasuredLayout ?? sheetPlan.Layout;
+
+            // 驗證清單 C-32: the arrangement that came out has something that must be dealt with
+            // first. The sheet writer has already rolled its own assembly back; the whole run goes
+            // with it, legend included, so a 圖說 is either in the model as a readable sheet or not
+            // at all — and the headline says so instead of counting the viewports it would have
+            // written. The numbers to act on are in the 圖紙排版 block, which reads the measured
+            // layout set just above.
+            if (sheet.BlockedByMeasuredLayout)
+            {
+                result.Blocked = dryRun
+                    ? "視埠實際做出來的尺寸會造成圖紙排版有必須先處理的問題，正式產生時會停下來、不會寫入模型；" +
+                      "詳見下面的「圖紙排版」清單。"
+                    : "視埠實際做出來的尺寸造成圖紙排版有必須先處理的問題，因此沒有寫入這次的圖說，模型沒有變更；" +
+                      "詳見下面的「圖紙排版」清單。";
+                return false;
+            }
 
             // Written back even when no legend was printed: the ids of legends the user has since
             // deleted have to stop being remembered, or the package carries them for ever. A preview
