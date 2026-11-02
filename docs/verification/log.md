@@ -4040,6 +4040,100 @@ plan 的量回 slot 是 `-34.98049988635475, 112.17503916925816, 203.86299977270
 
 ---
 
+## 第 28 輪：2026-11-03 原則 5 的 subagent code review ＋ MCP 實機驗證（原始檔 `建築防火檢討1.rvt`）
+
+本輪沒有改任何程式或文件，HEAD 仍是 `4ad9eb9`，已部署的外掛仍是 `d61bd1f`。
+由 `code-reviewer` subagent（非作者）審 `git diff 5af1188..HEAD` ＝ 九個 commit
+（`4573f9b`、`bb74e0b`、`dceefd5`、`8381077`、`a9cf1d9`、`044b1ef`、`2a31132`、`d61bd1f`、`4ad9eb9`），
+主題為 C-26、C-27、C-29、C-32 (a)。更早的 P4-T01～T05 已各自 review 過，不在範圍。
+
+**結論：REQUEST CHANGES —— 無 🔴 阻擋項，2 項 🟡、4 項 🔵。** 這六項後來登記為缺陷編號
+C-34（🟡）、C-35（🟡）、C-37（🔵）、C-36（🔵）與兩項非缺陷的決策事項（`DESIGN.md` §4 登記、
+MCP 紙張參數的 null 語意）。分層乾淨（Application／Domain 零 `using Autodesk`／`System.Windows`，
+`Mcp.csproj` 無 `ProjectReference`，ADR-0004 成立）、使用者字串不引用 SPEC 章節號（regex 掃
+`§`／`C-2x`／`C-3x` 零命中）。
+
+Reviewer 實跑：`dotnet build BuildingRegulationReview.sln -c Release` 0 錯誤 0 警告（8.08s）、
+`dotnet build src/BuildingRegulationReview/BuildingRegulationReview.csproj -c Release`（不在 sln 內）
+0 錯誤 0 警告、`dotnet test tests/BuildingRegulationReview.Core.Tests -c Release` **2916 項全通過**。
+
+### 一、V-38 ①（FL2 自動排版）✅ 再次通過，模型回到基線逐位元相同
+
+`packageId=7f463a20…`、`relayout=true`、不給 `placements`，`dryRun=true` 與 `dryRun=false`
+兩次的 `produced.layout` **逐字相同**：`canBePlaced:true`、`isMeasured:true`、`issues:[]`、
+`blockedByLayout:false`、`blockedByMeasuredLayout:false`。正式執行回 `isComplete:true`、
+`created:false`（更新既有圖紙 `332577`，沒有另建）、`saved:false`、headline
+「未變更 4 項、需人工處理 2 項。」三個視埠與第 27 輪記下的基線逐位數相符。
+
+### 二、V-38 ②③④⑥ ✅ 通過（②③④ 本輪新驗到）
+
+②（`placements` 指定位置）、③（重疊會被擋下）、④（超出邊界會被擋下）、⑥（不填紙張）
+四項都在本輪的 dryRun 系列裡驗到，行為與 SPEC 一致。**⑤⑦ 仍驗不到**：⑤ 需另建鎖 `VIEW_SCALE`
+的樣板（使用者決定暫不建）、⑦ 等 C-32 的 (b)(c)。
+
+### 三、✅ C-32 (a) 的四個驗收點再次全部通過（FL3 ＋ `A3 : A3`、`dryRun=false`）
+
+`isRolledBack:true`、`isStopped:true`、`blockedByMeasuredLayout:true`、`blockedByLayout:false`；
+事後 `fire_review_document_get_output` 回 `sheet:null`、`legends:[]`、`legendViewUniqueIds:[]`、
+`missingLegendUniqueIds:[]`、`remembered.sheetUniqueId:null`。回傳裡那個已 commit 的圖例
+（`333177`／`…00051579`）連記住的 UniqueId 一起被外層 group 復原，**無懸空參照**。
+**C-30 (b)「兩個旗標分開」也同時通過。**
+
+### 四、✅ V-45 第 10 項（紙張參數改變側欄上限）通過，同時驗到 C-27
+
+`paperWidthMm=400` ＋ `paperHeightMm=297`、`dryRun=true` → 側欄寬度上限隨紙張由 **248.14 縮為
+80.56 mm**。這一趟同時是量回阻斷的 preview：`isPreview:true` ＋ `blockedByMeasuredLayout:true`
+＋ `isStopped:false`，`report.isBlocked:true`（量回阻斷這條路的 `isBlocked` 是誠實的）。
+
+### 五、🟡 C-34（本輪登記，reviewer 的 P1）：計畫阻斷留下「有圖例、沒圖紙」的工作包
+
+`paperWidthMm=400` ＋ `paperHeightMm=200`、`dryRun=true` → 走的是**計畫阻斷**（還沒量測就排不下）：
+`isStopped:true`、`isRolledBack:false`、`blockedByLayout:true`、`blockedByMeasuredLayout:false`、
+`isMeasured:false`、2 項 `DoesNotFit`。但：
+
+- **`report.isBlocked:false`** —— 與量回阻斷那條路的 `true` 不一致；
+- 註記仍寫「更新圖例「防火區劃_FL2_防火檢討圖例」的內容。」，「模型變更」區塊還寫
+  「已更新這個工作包記住的圖例視圖與圖紙。」
+
+**這組逐字回傳就是 C-34 的證據。** 逐行核對後發現比 reviewer 寫的更嚴重：
+`FireReviewDocumentModel.cs` 只有 `sheet.BlockedByMeasuredLayout` 會 `result.Blocked = …; return false;`，
+計畫阻斷會走到 `return true` → 外層 group 被 `Assimilate()`（圖例留在模型裡）＋ package 寫回仍會執行
+（`result.Saved = true`），等於留下一個**記住了圖例 UniqueId、卻沒有圖紙的工作包**。
+`ARCHITECTURE.md` §6.2.18 立的「圖說要嘛是一張讀得懂的圖紙、要嘛整趟不留」原則當時只套用在量回阻斷上。
+
+### 六、🟡 C-35（本輪登記，reviewer 的 P2）：重排註記在側欄被夾住時會說謊 —— **本專案實機驗不到**
+
+`SheetLayout.Columns` 的 `sideWidth = Math.Min(Math.Max(template.SideColumnWidthMm, widest), ceiling)`，
+所以 `available − MinSlotWidthMm < 量回的圖例寬`時 `sideWidth` 仍等於 `template.SideColumnWidthMm`，
+此時註記那句「檢討平面圖分到的寬度因此變窄」不成立。
+**但本專案兩種圖框都踩不到這個夾住情境**（FL2 的 841×594 與 400×297 兩次重排都是真的變窄、註記正確），
+所以 C-35 無法實機重現，只能靠單元測試守門。
+
+### 七、法規核對（`taiwan-building-code`）
+
+這九個 commit **沒有改動任何法規判定邏輯**。三處引用：設計施工編**第 164 條**（✅ 正確現行，
+三‧六比一斜率、面前道路陰影面積）、**第 79 條**（✅ 正確現行，防火構造建築物總樓地板面積
+1,500 m² 以上）、**第 79 條之 1**（⚠️ 本 MCP 三次查詢都取不到本文，**未能逐字核對**；該字串屬既有
+規則集、不在本輪 diff 內，reviewer 不以本輪結論背書）。無任何函釋字號引用（regex 掃過零命中）。
+
+### 八、Revit 現況（與交接進來時相同，本輪四次 dryRun 全部復原乾淨）
+
+模型 `isModified:true`、未存檔；最後一次 `get_output`（FL2）與基線逐位元相同
+（plan `317184` `13.457258621534834, 213.88614248432066, 308.05748275693037 × 166.2277150313587`、
+legend `332394` `332.972, 262.10271742734005, 338.02799999999996 × 155.98000000000002`、
+diagram `316672` `449.9169999999999, 11.319405318083469, 104.13800000000006 × 75.54662421851313`）。
+全程未碰 FL1 的 `fire_review_run`、未用 `fire_review_set_parameters`。
+
+### 九、本輪沒做到的
+
+- C-34、C-35 本輪只登記、未修（下一輪修）。C-36、C-37 同。
+- **C-32 的 (b)(c) 未做**（使用者第 26 輪決定）→ FL3 產不出圖說、V-38 ⑦ 驗不到。C-30 的 (a)、C-33 未修。
+- V-38 ⑤、V-39 ①：仍要先建視圖樣板，使用者決定暫不建。
+- V-39 ③④、V-40 其餘五項、V-41～V-43、V-44、V-46 全未驗；V-45 其餘九項未驗
+  （面板端的兩個紙張欄位與 `SheetLayoutPreviewWindow` 本輪只做了程式審查，沒有人工操作面板）。
+
+---
+
 ## 附註：以下**不是**驗證項目，是待決定的事
 
 放在這裡只為了不讓它們混進上面的清單。這幾項都**不必開 Revit**，是要不要改的決定：
