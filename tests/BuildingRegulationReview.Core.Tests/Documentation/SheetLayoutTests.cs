@@ -883,6 +883,91 @@ public class SheetLayoutTests
         Assert.Equal(template.SideColumnWidthMm, layout.Slot("legend")!.Region.WidthMm, 6);
     }
 
+    /// <summary>
+    /// 驗證清單 C-35: the run announces that the plan lost room and had its scale worked out again,
+    /// and it may only say so when that happened. Here it did — the FL2 sheet of 驗證清單 C-29, where
+    /// the column really did widen onto the plan's paper.
+    /// </summary>
+    [Fact]
+    public void RearrangingThatTookPaperOffThePlanSaysTheRoomChanged()
+    {
+        var template = SheetLayoutTemplate.Default;
+        var planned = SheetLayout.Arrange(
+            template, new[] { Plan(0, 233.294), Legend("legend", 248.14, 155.98), Diagram(0, 75.547) });
+
+        var again = planned
+            .WithMeasuredRegions(new Dictionary<string, SheetRegion>
+            {
+                ["legend"] = new SheetRegion(377.916, 263.439, 338.028, 155.98)
+            })
+            .RearrangedToFitMeasured();
+
+        Assert.True(again.GivesRescaledContentDifferentRoomThan(planned));
+    }
+
+    /// <summary>
+    /// 驗證清單 C-35: the same announcement, in the case it would be a lie. The column was already as
+    /// wide as leaves the plan one legible slot before anything was measured, so measuring an even
+    /// wider legend raises a minimum — a second arrangement really is handed back — and still takes
+    /// nothing from the plan. The oversized legend is reported instead
+    /// (<see cref="TheSideColumnNeverWidensPastWhatLeavesThePlanALegibleSlot"/>).
+    /// </summary>
+    [Fact]
+    public void RearrangingAgainstAColumnAlreadyAtItsCeilingSaysTheRoomDidNotChange()
+    {
+        var template = SheetLayoutTemplate.Default;
+        var planned = SheetLayout.Arrange(template, new[] { Plan(), Legend("legend", 5000) });
+        var column = planned.Slot("legend")!.Region;
+
+        var again = planned
+            .WithMeasuredRegions(new Dictionary<string, SheetRegion>
+            {
+                // Wider than the column it was given, and no taller: the stack cannot shift either.
+                ["legend"] = new SheetRegion(column.LeftMm, column.BottomMm, 6000, column.HeightMm)
+            })
+            .RearrangedToFitMeasured();
+
+        // A minimum was raised, so this is a second arrangement and not the layout handed back.
+        Assert.NotSame(planned, again);
+        Assert.False(again.GivesRescaledContentDifferentRoomThan(planned));
+        Assert.Equal(
+            planned.Slot("plan")!.Region.WidthMm,
+            again.Slot("plan")!.Region.WidthMm,
+            6);
+    }
+
+    /// <summary>
+    /// An arrangement gives its own rescaled slots exactly the room it gave them, and nothing at all
+    /// is not an arrangement to be compared with (驗證清單 C-35).
+    /// </summary>
+    [Fact]
+    public void AnArrangementGivesRescaledContentTheSameRoomAsItself()
+    {
+        var layout = SheetLayout.Arrange(
+            SheetLayoutTemplate.Default, new[] { Plan(), Legend("legend", 248.14), Diagram() });
+
+        Assert.False(layout.GivesRescaledContentDifferentRoomThan(layout));
+        Assert.True(layout.GivesRescaledContentDifferentRoomThan(null));
+    }
+
+    /// <summary>
+    /// Only the slots whose content is scaled to fit are compared: a legend column that widened is
+    /// the cause of the question, never the answer to it (<see cref="SheetSlotKinds.IsRescaled"/>,
+    /// 驗證清單 C-35).
+    /// </summary>
+    [Fact]
+    public void ALegendColumnThatChangedIsNotRoomTheRescaledContentLost()
+    {
+        var template = SheetLayoutTemplate.Default.WithPaper(420, 594);
+        var narrow = SheetLayout.Arrange(template, new[] { Legend("legend", 100) });
+        var wide = SheetLayout.Arrange(template, new[] { Legend("legend", 300) });
+
+        // No plan on this sheet, so the legend takes the whole content region either way — and
+        // whatever it did with it, no rescaled slot lost anything.
+        Assert.NotEqual(narrow.Slot("legend")!.Request.MinWidthMm, wide.Slot("legend")!.Request.MinWidthMm);
+        Assert.False(wide.GivesRescaledContentDifferentRoomThan(narrow));
+    }
+
     [Fact]
     public void AMinimumSizeOnlyEverRises()
     {

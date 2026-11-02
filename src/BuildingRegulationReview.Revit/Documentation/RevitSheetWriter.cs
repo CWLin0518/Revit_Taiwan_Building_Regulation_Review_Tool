@@ -328,8 +328,11 @@ public sealed class RevitSheetWriter
         var log = new SheetAssemblyResult.Builder(packageId, plan, carried);
         if (titleBlock is not null) foreach (var warning in titleBlock.Warnings) log.Manual(warning);
 
+        // 驗證清單 C-36: a stop carries the caller's dryRun with it. Nothing was touched either way,
+        // but a preview that came back saying it was not one reads like a real run that failed, and
+        // the caller cannot tell the two apart from the result alone.
         if (plan.BlockedByLayout)
-            return log.Stopped("圖紙排版有必須先處理的問題，詳見下面的排版問題清單");
+            return log.Stopped("圖紙排版有必須先處理的問題，詳見下面的排版問題清單", dryRun);
 
         var views = viewsBySlotKey ?? new Dictionary<string, ElementId>(StringComparer.Ordinal);
 
@@ -348,7 +351,7 @@ public sealed class RevitSheetWriter
                     {
                         transaction.RollBack();
                         group.RollBack();
-                        return log.Stopped("找不到也無法建立這個工作包的圖說圖紙");
+                        return log.Stopped("找不到也無法建立這個工作包的圖說圖紙", dryRun);
                     }
 
                     if (transaction.Commit() != TransactionStatus.Committed)

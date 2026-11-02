@@ -266,6 +266,46 @@ public sealed class SheetLayout
         slot.Placement == SheetSlotPlacement.Automatic && !SheetSlotKinds.IsRescaled(slot.Kind);
 
     /// <summary>
+    /// Whether the slots whose content is scaled to fit (<see cref="SheetSlotKinds.IsRescaled"/>)
+    /// were given different paper here than in <paramref name="other"/> — in other words, whether
+    /// rearranging actually cost the 檢討平面圖 any room, and so whether its scale is about to be
+    /// worked out again (驗證清單 C-35).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Asked because <see cref="RearrangedToFitMeasured"/> handing back a different layout does not
+    /// mean the plan lost anything: the side column widens only as far as still leaves the plan one
+    /// legible slot, so a column already at that ceiling takes nothing from the plan even though a
+    /// minimum was raised. A run that announced a narrower plan and a recalculated scale in that
+    /// case would have the user hunting for a change that never happened.
+    /// </para>
+    /// <para>
+    /// Both sides must be arrangements — what <see cref="Arrange"/> reserved — and never a
+    /// measurement: a slot's reservation and the size measured inside it are never equal, which is
+    /// why <see cref="RearrangedToFitMeasured"/> answers「要不要重排」by reference instead
+    /// (ARCHITECTURE §6.2.17). Comparing two reservations is a different question and a fair one.
+    /// </para>
+    /// </remarks>
+    public bool GivesRescaledContentDifferentRoomThan(SheetLayout? other)
+    {
+        if (other is null) return true;
+
+        var mine = RescaledRegions(this);
+        var theirs = RescaledRegions(other);
+
+        if (mine.Count != theirs.Count) return true;
+
+        foreach (var pair in mine)
+            if (!theirs.TryGetValue(pair.Key, out var region) || !region.Equals(pair.Value)) return true;
+
+        return false;
+    }
+
+    private static Dictionary<string, SheetRegion> RescaledRegions(SheetLayout layout) => layout.Slots
+        .Where(slot => SheetSlotKinds.IsRescaled(slot.Kind))
+        .ToDictionary(slot => slot.Key, slot => slot.Region, StringComparer.Ordinal);
+
+    /// <summary>
     /// The same sheet with every slot put back where the template would have it — 「重新排版」 as the
     /// preview window offers it (spec 12.3), without going back to Revit for a second reading.
     /// </summary>

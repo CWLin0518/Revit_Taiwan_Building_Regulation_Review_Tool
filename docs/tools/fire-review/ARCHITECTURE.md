@@ -867,12 +867,17 @@ A1 樣板留給側欄 248.14 mm，1:1 繪製、刻意不調比例的圖例量回
 - **「要不要重排」用參考相等判斷，不是比較區域**。`RearrangedToFitMeasured()` 在沒有任何下限被升高
   時**原樣交回自己**（`SheetSlotRequest.AtLeast` 同理），因為 slot 的保留區域與在它裡面量到的尺寸
   本來就不會相等——比較區域會讓每一趟都「看起來有變」而白跑一次。
+  （**2026-11-03 補**：這一條只禁止「拿保留區與量回值相比」。重排**之後**比較兩份**保留區**
+  是另一個問題、而且是公平的，§6.2.19 的 `GivesRescaledContentDifferentRoomThan` 就是這樣判斷
+  註記該怎麼寫的。）
 - **每個 slot 都是人工位置時整趟跳過**（`SheetLayout.CouldRearrangeToFitMeasured`，建得出來之前就
   答得出來）。面板預覽確認後那條路與 MCP 的 `placements` 都是全人工，所以它們**不會多花一趟**；
   多出來的一趟只發生在「走自動排版的正式執行」上。
 - **第二趟的比例會再變一次**，這是預期的：平面圖欄變窄，`Rescale` 依**新的** slot 重算，可能
   1:200 → 1:300。所以重排時加一行註記講明「已依量回尺寸重排、平面圖分到的寬度變窄、比例跟著重算」，
   不讓使用者只看到比例莫名其妙又變了。
+  （**2026-11-03 補，見 §6.2.19**：這句註記原本無條件印出，但欄位被 `ceiling` 夾住時平面圖
+  其實一毫米都沒少，是 C-35；現在依 `GivesRescaledContentDifferentRoomThan` 二選一。）
 - **不處理 C-30**。這套修法讓「量回來才發現不合」少發生，但「比例變更不計入逐項結果」與
   「回傳沒把『計畫通過』和『做出來才知道不合』分開」是另外兩件事。
   （**2026-11-02 補**：後者已在 §6.2.18 處理，前者仍未修。）
@@ -905,6 +910,8 @@ A1 樣板留給側欄 248.14 mm，1:1 繪製、刻意不調比例的圖例量回
   §6.2.14 已 commit 的圖例一起復原。圖說要嘛是一張讀得懂的圖紙、要嘛整趟不留；留下一個沒有圖紙的
   圖例，使用者還得自己去判斷它是哪一次的。`result.Layout` 在回 false **之前**就設成量回的版面，
   報告的「圖紙排版」區塊才有數字可寫。
+  （**2026-11-03 補，見 §6.2.19**：這一條當時只套用在量回阻斷上，計畫阻斷等三條路都漏掉了，
+  是 C-34；現在改成「`sheet.IsStopped` 一律整趟不留」。）
 - **「計畫通過」與「做出來才知道不合」分成兩個旗標**（C-30 的 (b)）：
   `SheetAssemblyResult.BlockedByMeasuredLayout` 與計畫層的 `SheetAssemblyPlan.BlockedByLayout`
   並存不合併，MCP 的 `produced.sheet` 兩個都回（`blockedByLayout`、`blockedByMeasuredLayout`）。
@@ -929,6 +936,50 @@ A1 樣板留給側欄 248.14 mm，1:1 繪製、刻意不調比例的圖例量回
   315 mm，止血路徑沒被走到。(a) 本身是用另一個還沒有圖紙的套件 ＋ A3 驗到的（整趟復原、
   連圖例與記住的 UniqueId 都不留）。**(b)(c) 未做的代價也已實測**：該套件在 A3 紙、A1 紙、
   全人工 `placements` 三條路全部被擋下，**目前產不出任何圖說**。
+
+#### 6.2.19 沒有圖紙的執行一律整趟不留（C-34～C-37，2026-11-03）
+
+原則 5 的 subagent code review（審 `5af1188..4ad9eb9`）指出 §6.2.18 立下的「要嘛一張讀得懂的圖紙、
+要嘛整趟不留」只套用在**量回阻斷**那一條路上。逐行核對後確認漏掉的不只計畫阻斷一條，而是
+`SheetAssemblyResult.IsStopped` 為真的**全部三條**：計畫阻斷（`sheetPlan.BlockedByLayout`）、
+「找不到也無法建立圖紙」、以及 Revit 拒絕提交後 writer 自己復原（`RolledBack`）。
+三條都會走到 `AssembleSheet` 的 `return true`。
+
+- **政策改成以「有沒有交出圖紙」為準，不以「哪一種阻斷」為準**（C-34）：
+  `AssembleSheet` 在量回阻斷那一關之後再加一關 `if (sheet.IsStopped)`，寫 `result.Blocked` 回 false。
+  這一句同時解掉三個症狀：`report.isBlocked` 誠實了、已 commit 的圖例跟著外層 group 復原、
+  套件寫回不再執行（原本會留下一個**記住圖例 UniqueId 卻沒有圖紙**的工作包，報告還寫
+  「已更新這個工作包記住的圖例視圖與圖紙。」）。
+  **沒有第四種答案**——每一條不以可讀圖紙收尾的路，都以整趟復原收尾。
+  reviewer 提的另一個方案（刻意保留差異、只補 `result.Blocked`）沒有採用：§6.2.18 已經明文立下
+  這條原則，而且那個方案還得另外補一道守門才攔得住「記住圖例卻沒有圖紙」。
+- **headline 由 `sheet.FatalError` 組出來**，不另寫一組句子：`dryRun` 說
+  「正式產生時會停下來、不會寫入模型：…」，正式執行說「沒有寫入這次的圖說，模型沒有變更：…」，
+  冒號後面接 writer 自己給的理由（排版問題／找不到圖紙／Revit 拒絕提交）。
+- **重排註記不再假設平面圖一定變窄**（C-35）：`RearrangedToFitMeasured()` 交回不同物件只代表
+  **有下限被升高**，不代表平面圖讓出了空間——`Columns` 的 `sideWidth` 被
+  `ceiling = Math.Max(SideColumnWidthMm, available − MinSlotWidthMm)` 夾住時，欄位一毫米都讓不出來。
+  新增 `SheetLayout.GivesRescaledContentDifferentRoomThan(other)`：只比較
+  `SheetSlotKinds.IsRescaled` 為真的 slot 的保留區，註記依它二選一（「空間因此改變／沒有因此改變」）。
+  **這與 §6.2.17「不要比較區域」不衝突**：那一條反對的是拿**保留區與量回值**相比（兩者永遠不相等），
+  這裡兩邊都是 `Arrange` 的產物、同類可比。
+- **第二趟 `Assemble` 不是白跑，所以不跳過**。reviewer 建議「比較過發現沒變就省掉第二趟」，
+  核對後沒有採用：欄位被夾住時第二趟 `Arrange` 會**新冒出** Blocking 的 `DoesNotFit`
+  （圖例真的放不下），那正是使用者該看到的訊息，跳過就吞掉了；吞掉之後還會走成「照樣寫出
+  一張圖例壓住平面圖的圖紙」。第一趟量回的版面不一定攔得住它——`CanBePlaced` 看的是視埠**實際落點**
+  有沒有重疊，而視埠是置中的，圖例比欄位寬未必就壓到平面圖（FL2 實測即如此）。
+- **被擋下的 `dryRun` 仍回報自己是 `dryRun`**（C-36）：`Builder.Stopped(reason, isPreview = false)`，
+  `RevitSheetWriter` 兩個呼叫點傳 `dryRun`。旗標不改任何行為（這條路本來就沒碰模型），
+  純粹是讓呼叫端分得出「問了一下，會被擋下」與「真的跑了，失敗了」。
+- **`MeasuredLayout` 的註解改成與實際值一致**（C-37）：`Measure` 一個視埠都量不到時回的是
+  `plan.Layout.WithMeasuredRegions(empty)` ＝ `this`（未量測的計畫版面），不是 null。
+  **改註解而不改 `Measure` 的回傳**：`AssembleSheet` 的 `result.Layout = sheet.MeasuredLayout ?? sheetPlan.Layout`
+  靠它拿到一份版面，改成回 null 只是把同一份版面換個來源。判斷「這是不是量回的數字」一律問
+  `SheetLayout.IsMeasured`（`BlockedByMeasuredLayout` 本來就這樣做）。
+
+**尚未部署、尚未 MCP 實機重驗**。C-34 的邏輯在外掛專案 `src/BuildingRegulationReview/`（不在 sln
+與測試專案內），**單元測試碰不到，只能實機驗**；C-35 的夾住情境本專案兩種圖框都踩不到，
+只有 `SheetLayoutTests` 的四項測試守門。
 
 ### 6.3 待定
 

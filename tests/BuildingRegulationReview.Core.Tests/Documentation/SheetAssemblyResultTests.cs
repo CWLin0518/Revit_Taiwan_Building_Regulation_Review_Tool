@@ -254,6 +254,29 @@ public sealed class SheetAssemblyResultTests
         Assert.DoesNotContain("復原", result.Summary);
     }
 
+    /// <summary>
+    /// 驗證清單 C-36: a <c>dryRun</c> that was stopped is still a <c>dryRun</c>. Nothing was touched
+    /// either way, so the flag changes no behaviour — <c>IsPreview</c> is how the caller tells「問了
+    /// 一下，會被擋下」from「真的跑了，失敗了」, and a preview reporting itself as a real run has the
+    /// user looking for damage that was never possible.
+    /// </summary>
+    [Fact]
+    public void A_preview_that_was_stopped_is_still_reported_as_a_preview()
+    {
+        var asked = Builder(BlockedPlan()).Stopped("圖紙排版有必須先處理的問題", isPreview: true);
+        var ran = Builder(BlockedPlan()).Stopped("圖紙排版有必須先處理的問題");
+
+        Assert.True(asked.IsPreview);
+        Assert.False(ran.IsPreview);
+
+        // Everything else about the two is the same: a stop is a stop.
+        Assert.True(asked.IsStopped);
+        Assert.False(asked.IsRolledBack);
+        Assert.False(asked.IsComplete);
+        Assert.Null(asked.SheetUniqueId);
+        Assert.Equal(ran.Summary, asked.Summary);
+    }
+
     [Fact]
     public void A_stop_with_no_reason_given_still_says_something_the_user_can_read()
     {

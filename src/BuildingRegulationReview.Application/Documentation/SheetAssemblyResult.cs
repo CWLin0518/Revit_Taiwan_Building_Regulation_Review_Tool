@@ -108,18 +108,28 @@ public sealed class SheetAssemblyResult
 
     /// <summary>
     /// The arrangement as the viewports came out, measured off the sheet before a <c>dryRun</c> was
-    /// rolled back (<see cref="SheetLayout.WithMeasuredRegions"/>). Null when there was nothing to
-    /// measure: a run that never reached a sheet, or one that was undone — except the rollback that
-    /// happened <em>because</em> of what was measured, which keeps it
-    /// (<see cref="Builder.BlockedByMeasured"/>, <see cref="BlockedByMeasuredLayout"/>).
+    /// rolled back (<see cref="SheetLayout.WithMeasuredRegions"/>). Null when the run never reached
+    /// a sheet to measure, or was undone — except the rollback that happened <em>because</em> of
+    /// what was measured, which keeps it (<see cref="Builder.BlockedByMeasured"/>,
+    /// <see cref="BlockedByMeasuredLayout"/>).
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// Not null is not the same as measured: a run that reached the sheet and got no viewport size
+    /// out of it hands back the arrangement it planned from, untouched
+    /// (<see cref="SheetLayout.WithMeasuredRegions"/> given nothing to apply). Whether these are
+    /// numbers off the paper or the paper that was reserved is <see cref="SheetLayout.IsMeasured"/>,
+    /// and anything judging the sheet by them has to ask it — <see cref="BlockedByMeasuredLayout"/>
+    /// does (驗證清單 C-37).
+    /// </para>
+    /// <para>
     /// Beside <see cref="SheetAssemblyPlan.Layout"/> rather than instead of it, because the two
     /// answer different questions and both have to survive the run. The plan's layout is what the
     /// assembly was carried out from, and whether it blocked the run is a judgement about it; this
     /// one is what is now on the paper, and it is the one worth showing the user — a viewport's size
     /// is the view's extent over its scale, so it is only ever known after the fact
     /// (<see cref="ViewScaleFit"/>, 驗證清單 C-26).
+    /// </para>
     /// </remarks>
     public SheetLayout? MeasuredLayout { get; }
 
@@ -398,9 +408,14 @@ public sealed class SheetAssemblyResult
         /// gone. Nothing was touched, so nothing was undone; the reasons are already in
         /// <see cref="Notes"/>, where each carries its 處理建議.
         /// </summary>
-        public SheetAssemblyResult Stopped(string reason) => new SheetAssemblyResult(
+        /// <param name="isPreview">
+        /// Whether the caller had only asked what would happen. A stop is a stop either way, but a
+        /// preview that comes back with <see cref="IsPreview"/> false reads like a real run that
+        /// failed, which is the one thing it is not (驗證清單 C-36).
+        /// </param>
+        public SheetAssemblyResult Stopped(string reason, bool isPreview = false) => new SheetAssemblyResult(
             _packageId, null, false, false,
-            _items, AllNotes, AllManual, Reason(reason), false, false);
+            _items, AllNotes, AllManual, Reason(reason), false, isPreview);
 
         private static string Reason(string reason) =>
             string.IsNullOrWhiteSpace(reason) ? "原因不明" : reason.Trim();

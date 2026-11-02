@@ -314,9 +314,12 @@ namespace BuildingRegulationReview.FireReview
         /// is the package, which this method itself replaces at the end.
         /// </remarks>
         /// <returns>
-        /// False when no 圖說 may be kept — there was nothing to put on paper, or the sheet was
-        /// built and what was measured off it cannot stand (驗證清單 C-32) — in which case
+        /// False when no 圖說 may be kept — there was nothing to put on paper, the sheet was built
+        /// and what was measured off it cannot stand (驗證清單 C-32), or the assembly came back with
+        /// no sheet for any other reason (驗證清單 C-34) — in which case
         /// <see cref="FireReviewDocumentResult.Blocked"/> says so and the caller rolls the run back.
+        /// There is no fourth answer: every path that ends without a readable sheet ends with the
+        /// whole run undone, 圖例 included (ARCHITECTURE §6.2.18).
         /// </returns>
         private static bool AssembleSheet(
             Document document,
@@ -387,9 +390,18 @@ namespace BuildingRegulationReview.FireReview
                 // reserved region is never equal to the measurement taken inside it anyway.
                 if (rearranged != null && !ReferenceEquals(rearranged, measured.MeasuredLayout))
                 {
-                    notes.Note(
-                        "有視埠量回來的實際尺寸超出原本配給它的欄位，已依量回的尺寸重新排版一次才製作圖紙；" +
-                        "檢討平面圖分到的寬度因此變窄，它的比例也跟著重新計算。");
+                    // 驗證清單 C-35: whether the plan really did lose room is read off the two
+                    // arrangements rather than assumed from the fact that a minimum was raised. The
+                    // side column widens only as far as leaves the plan one legible slot, so a
+                    // column already at that ceiling takes nothing from the plan — and the run must
+                    // not then announce a narrower plan and a recalculated scale that never
+                    // happened (SheetLayout.GivesRescaledContentDifferentRoomThan). Both sides are
+                    // reservations, which is what makes them comparable (ARCHITECTURE §6.2.17).
+                    notes.Note(rearranged.GivesRescaledContentDifferentRoomThan(sheetPlan.Layout)
+                        ? "有視埠量回來的實際尺寸超出原本配給它的欄位，已依量回的尺寸重新排版一次才製作圖紙；" +
+                          "檢討平面圖分到的空間因此改變，它的比例也跟著重新計算。"
+                        : "有視埠量回來的實際尺寸超出原本配給它的欄位，已依量回的尺寸重新排版一次才製作圖紙；" +
+                          "檢討平面圖分到的空間沒有因此改變，它的比例也維持原樣。");
 
                     layout = rearranged;
                     sheetPlan = BuildSheetPlan(
@@ -431,6 +443,23 @@ namespace BuildingRegulationReview.FireReview
                       "詳見下面的「圖紙排版」清單。"
                     : "視埠實際做出來的尺寸造成圖紙排版有必須先處理的問題，因此沒有寫入這次的圖說，模型沒有變更；" +
                       "詳見下面的「圖紙排版」清單。";
+                return false;
+            }
+
+            // 驗證清單 C-34: the assembly came back with no sheet at all — the paper reserved cannot
+            // hold what this run has to put on it (SheetAssemblyPlan.BlockedByLayout), the sheet
+            // could neither be found nor created, or Revit refused a transaction and the writer
+            // undid its own work. None of those leaves a readable 圖說 behind, so none of them may
+            // leave the 圖例 behind either: the whole run goes, by the same rule as the measured
+            // block above and as the run that had nothing to put on paper (ARCHITECTURE §6.2.18).
+            // Returning false is also what keeps the package from being saved remembering legend
+            // ids with no sheet to show them on, and what makes the report say 「沒有產生圖說」
+            // instead of counting the viewports it never wrote.
+            if (sheet.IsStopped)
+            {
+                result.Blocked = (dryRun
+                    ? "正式產生時會停下來、不會寫入模型："
+                    : "沒有寫入這次的圖說，模型沒有變更：") + sheet.FatalError;
                 return false;
             }
 
