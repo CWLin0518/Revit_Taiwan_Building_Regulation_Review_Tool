@@ -52,6 +52,33 @@ public sealed class SheetAssemblyResultItem
         }
     }
 
+    /// <summary>
+    /// The same step, said by a run whose work was undone: what it was going to do, and that the
+    /// model kept none of it (驗證清單 C-33).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A rolled-back run still has to list its steps — they are what the user has to read to see
+    /// what was attempted — but 已新增 about a sheet that is not in the model is the report telling
+    /// them something they can go and find is false. So the rollback is said first, before the step
+    /// it undid.
+    /// </para>
+    /// <para>
+    /// Two lines are the same either way. 不變 was never a change, so there was nothing to undo; and
+    /// a step Revit refused did not happen in the first place, which is information the rollback does
+    /// not take away.
+    /// </para>
+    /// </remarks>
+    public string UndoneText
+    {
+        get
+        {
+            if (!Succeeded || Change == SheetChange.Unchanged) return Text;
+
+            return "已復原：原訂" + SheetChangeText.Describe(Change) + Description;
+        }
+    }
+
     public override string ToString() => Text;
 }
 
@@ -195,6 +222,20 @@ public sealed class SheetAssemblyResult
     public IReadOnlyList<SheetAssemblyResultItem> Problems =>
         new ReadOnlyCollection<SheetAssemblyResultItem>(Items.Where(item => !item.Succeeded).ToList());
 
+    /// <summary>
+    /// The steps as this run's own outcome allows them to be read: undone when the model kept none
+    /// of them (驗證清單 C-33).
+    /// </summary>
+    /// <remarks>
+    /// Here rather than at each place that shows the steps, because every one of them — the report's
+    /// 逐項結果, <see cref="Log"/>, the panel — would otherwise have to remember the rule, and the
+    /// one that forgot would be the one that lied. <see cref="IsRolledBack"/> is the whole condition:
+    /// a preview says what it is in the headline and in 模型變更, and its steps are what it would
+    /// have done, which is the question a preview was asked; a rollback was asked to do the thing.
+    /// </remarks>
+    public IReadOnlyList<string> StepTexts => new ReadOnlyCollection<string>(
+        Items.Select(item => IsRolledBack ? item.UndoneText : item.Text).ToList());
+
     /// <summary>True when the sheet is now what the plan asked for.</summary>
     public bool IsComplete => !IsStopped && !IsPreview && FailedCount == 0;
 
@@ -247,7 +288,7 @@ public sealed class SheetAssemblyResult
             var lines = new List<string> { Summary };
             lines.AddRange(Notes);
             lines.AddRange(ManualActions.Select(action => action.Text));
-            lines.AddRange(Items.Select(item => item.Text));
+            lines.AddRange(StepTexts);
             return new ReadOnlyCollection<string>(lines);
         }
     }

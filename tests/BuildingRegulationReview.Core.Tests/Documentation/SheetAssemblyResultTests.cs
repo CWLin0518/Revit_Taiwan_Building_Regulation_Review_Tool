@@ -437,6 +437,83 @@ public sealed class SheetAssemblyResultTests
         Assert.True(new SheetAssemblyResultItem(SheetChange.Update, "視埠「圖例」", "   ").Succeeded);
     }
 
+    // ---- 驗證清單 C-33 -------------------------------------------------------------------------
+
+    [Fact]
+    public void An_undone_step_says_the_rollback_before_the_thing_it_undid()
+    {
+        Assert.Equal(
+            "已復原：原訂新增圖紙「面積配置_1F_防火檢討圖說」",
+            new SheetAssemblyResultItem(SheetChange.Create, "圖紙「面積配置_1F_防火檢討圖說」").UndoneText);
+        Assert.Equal(
+            "已復原：原訂更新視埠「檢討平面圖」",
+            new SheetAssemblyResultItem(SheetChange.Update, "視埠「檢討平面圖」").UndoneText);
+        Assert.Equal(
+            "已復原：原訂刪除視埠「舊圖例」",
+            new SheetAssemblyResultItem(SheetChange.Remove, "視埠「舊圖例」").UndoneText);
+
+        // Nothing in an undone run may read as an output the user could go and find.
+        Assert.DoesNotContain("已新增", new SheetAssemblyResultItem(SheetChange.Create, "圖紙「X」").UndoneText);
+    }
+
+    [Fact]
+    public void A_rollback_takes_nothing_away_from_a_step_that_was_never_a_change_or_never_happened()
+    {
+        // 不變 was not a change, so there was nothing to undo; a step Revit refused did not happen
+        // in the first place, and that is information the rollback does not cancel.
+        var unchanged = new SheetAssemblyResultItem(SheetChange.Unchanged, "視埠「圖例」");
+        var failed = new SheetAssemblyResultItem(SheetChange.Remove, "視埠「舊圖例」", "標記已經不在了");
+
+        Assert.Equal(unchanged.Text, unchanged.UndoneText);
+        Assert.Equal(failed.Text, failed.UndoneText);
+    }
+
+    [Fact]
+    public void Only_a_run_that_was_undone_reads_its_steps_as_undone()
+    {
+        var done = Builder();
+        done.Did(SheetChange.Create, "圖紙「面積配置_1F_防火檢討圖說」");
+        var complete = done.Complete();
+
+        var undone = Builder();
+        undone.Did(SheetChange.Create, "圖紙「面積配置_1F_防火檢討圖說」");
+        var rolledBack = undone.RolledBack("Revit 無法提交視埠的排列。");
+
+        var previewed = Builder();
+        previewed.Did(SheetChange.Create, "圖紙「面積配置_1F_防火檢討圖說」");
+        var preview = previewed.Preview();
+
+        Assert.Equal(new[] { "已新增圖紙「面積配置_1F_防火檢討圖說」" }, complete.StepTexts);
+        Assert.Equal(new[] { "已復原：原訂新增圖紙「面積配置_1F_防火檢討圖說」" }, rolledBack.StepTexts);
+
+        // A preview was asked what it would do, and said so in its headline and in 模型變更; its
+        // steps are the answer to that question, not a claim about the model.
+        Assert.Equal(new[] { "已新增圖紙「面積配置_1F_防火檢討圖說」" }, preview.StepTexts);
+    }
+
+    [Fact]
+    public void The_log_of_an_undone_run_reads_as_undone_too()
+    {
+        var builder = Builder();
+        builder.Did(SheetChange.Create, "圖紙「面積配置_1F_防火檢討圖說」");
+        var result = builder.RolledBack("Revit 無法提交視埠的排列。");
+
+        Assert.Contains("已復原：原訂新增圖紙「面積配置_1F_防火檢討圖說」", result.Log);
+        Assert.DoesNotContain("已新增圖紙「面積配置_1F_防火檢討圖說」", result.Log);
+    }
+
+    [Fact]
+    public void The_rollback_that_kept_its_measurement_reads_its_steps_as_undone_as_well()
+    {
+        var builder = Builder(MeasuredIntoTrouble(out var measured));
+        builder.Did(SheetChange.Create, "圖紙「面積配置_1F_防火檢討圖說」");
+        builder.Measured(measured);
+        var result = builder.BlockedByMeasured("圖紙排版有必須先處理的問題，詳見下面的排版問題清單");
+
+        Assert.True(result.BlockedByMeasuredLayout);
+        Assert.All(result.StepTexts, line => Assert.StartsWith("已復原：", line, StringComparison.Ordinal));
+    }
+
     // ---- 驗證清單 C-26 -------------------------------------------------------------------------
 
     /// <summary>

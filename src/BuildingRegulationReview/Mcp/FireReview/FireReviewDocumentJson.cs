@@ -157,11 +157,6 @@ namespace BuildingRegulationReview.Mcp.FireReview
             var legend = result.LegendApplied;
             var plan = result.SheetPlan;
 
-            // 試跑時圖例的 id 不回傳。圖例是先建立並 commit、最後才由外層 group 整批復原的
-            // （ARCHITECTURE §6.2.8），所以 LegendApplyResult 身上的 id 在試跑結束後指向一個
-            // 已經不存在的元素。圖紙那邊因為 SheetAssemblyResult.SheetUniqueId 在 preview 本來就是
-            // null 而不會有這個問題；圖例的 writer 不知道自己在不在試跑裡，所以這條規則記在這裡。
-            var legendIdsResolve = !result.IsPreview;
 
             return new JsonObject
             {
@@ -191,21 +186,18 @@ namespace BuildingRegulationReview.Mcp.FireReview
                     ["failedCount"] = sheet.FailedCount,
                     ["problems"] = JsonValue.Array(sheet.Problems.Select(item => item.Text))
                 },
+                // 這裡照 LegendApplyResult 身上的值直說就好。圖例是先建立並 commit、最後才由外層
+                // group 整批復原的（ARCHITECTURE §6.2.8），所以「被復原掉的圖例不許再被提起」這條
+                // 規則由 FireReviewDocumentModel.Discarded 在復原的那一刻執行——試跑與其他每一條
+                // 復原路徑都走它（驗證清單 C-33）。在這裡再判斷一次，等於把同一條規則記在兩個地方。
                 ["legend"] = legend == null ? JsonValue.Null : new JsonObject
                 {
                     ["hasView"] = legend.HasView,
-                    ["viewUniqueId"] = legendIdsResolve ? (JsonValue)legend.ViewUniqueId : JsonValue.Null,
-                    ["viewElementId"] = legendIdsResolve
-                        ? (JsonValue)ReviewElementReference.ElementIdOf(legend.ViewUniqueId)
-                        : JsonValue.Null,
+                    ["viewUniqueId"] = legend.ViewUniqueId,
+                    ["viewElementId"] = ReviewElementReference.ElementIdOf(legend.ViewUniqueId),
                     ["created"] = legend.Created,
                     ["failure"] = legend.Failure,
-
-                    // 試跑沒有寫回工作包（saved=false），而這份清單的第一筆正是會被復原掉的那個圖例，
-                    // 所以試跑時回空陣列，不要讓代理以為這些 id 已經被記住了。
-                    ["rememberedUniqueIds"] = legendIdsResolve
-                        ? JsonValue.Array(legend.RememberedUniqueIds)
-                        : new JsonArray()
+                    ["rememberedUniqueIds"] = JsonValue.Array(legend.RememberedUniqueIds)
                 },
                 ["layout"] = result.Layout == null ? JsonValue.Null : Layout(result.Layout)
             };

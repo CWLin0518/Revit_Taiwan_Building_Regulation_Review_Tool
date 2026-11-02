@@ -173,6 +173,23 @@ public sealed class ViewScaleFit
         PredictedHeightMm);
 
     /// <summary>
+    /// The same change as one line of the ledger: what <see cref="SheetAssemblyResultItem"/> is given
+    /// so a rescale is counted among the run's changes and not only explained in the notes
+    /// (驗證清單 C-30 的 (a)).
+    /// </summary>
+    /// <remarks>
+    /// Short on purpose, and a noun phrase, because the item puts 已更新 in front of it. Why it was
+    /// done and what else it affects stay in <see cref="NoteFor"/>: the ledger says what changed, the
+    /// notes say what it means.
+    /// </remarks>
+    public string StepFor(string? viewName) => string.Format(
+        CultureInfo.InvariantCulture,
+        "視圖「{0}」的比例（1:{1} → 1:{2}）",
+        Name(viewName),
+        CurrentScale,
+        Scale);
+
+    /// <summary>
     /// What the report says when Revit would not take the scale — a view template holding it, most
     /// often (<c>RevitLegendWriter.SetOneToOne</c> says the same thing about the legend).
     /// </summary>

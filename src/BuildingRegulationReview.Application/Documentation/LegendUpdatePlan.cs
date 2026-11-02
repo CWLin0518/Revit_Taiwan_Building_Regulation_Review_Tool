@@ -302,7 +302,11 @@ public sealed class LegendUpdatePlan
             if (ManualActions.Count > 0)
                 parts.Add(string.Format(CultureInfo.InvariantCulture, "需人工處理 {0} 項", ManualActions.Count));
 
-            return string.Join("、", parts) + "。";
+            // A plan, and said to be one: this sentence reaches the report's 註記, where「建立圖例「X」」
+            // on its own reads as a view that now exists — and a run whose transaction group was
+            // rolled back printed the legend and then lost it (驗證清單 C-33). The BlockedByHost
+            // wording above is already in the right voice and keeps it.
+            return "本次計畫：" + string.Join("、", parts) + "。";
         }
     }
 

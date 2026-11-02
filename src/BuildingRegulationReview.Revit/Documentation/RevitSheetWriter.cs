@@ -584,8 +584,16 @@ public sealed class RevitSheetWriter
     /// regenerated.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The scale is read back rather than assumed: a view template holding 視圖比例 makes the
     /// assignment a silent no-op rather than an error, which is the case 驗證清單 V-39 asks about.
+    /// </para>
+    /// <para>
+    /// A scale that was written is recorded as a step and not only as a note (驗證清單 C-30 的 (a)):
+    /// it is a change to the model this run made, so it has to be counted among the run's changes.
+    /// Left out, a run whose only change was a rescale came back as「未變更 4 項」while two views in
+    /// the project were now at different scales.
+    /// </para>
     /// </remarks>
     private static bool Apply(View view, ViewScaleFit fit, SheetAssemblyResult.Builder log)
     {
@@ -605,6 +613,7 @@ public sealed class RevitSheetWriter
             return false;
         }
 
+        log.Did(SheetChange.Update, fit.StepFor(view.Name));
         log.Note(fit.NoteFor(view.Name));
         return true;
     }

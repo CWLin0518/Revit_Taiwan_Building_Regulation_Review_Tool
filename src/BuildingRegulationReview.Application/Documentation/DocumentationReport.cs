@@ -154,9 +154,12 @@ public sealed class DocumentationReport
                 new DocumentationReportSection(LayoutTitle, layoutLines),
                 new DocumentationReportSection(NotesTitle, Noted(sheet, notes, layoutLines)),
                 new DocumentationReportSection(ManualTitle, Manual(sheet, notes)),
+                // The steps as the result itself allows them to be read: a run that was undone says
+                // so on every line, rather than listing 已新增 about outputs the user would not find
+                // (驗證清單 C-33). The rule is SheetAssemblyResult.StepTexts' and only its.
                 new DocumentationReportSection(StepsTitle, sheet is null
                     ? Array.Empty<string>()
-                    : sheet.Items.Select(item => item.Text).ToArray()),
+                    : sheet.StepTexts),
             });
     }
 

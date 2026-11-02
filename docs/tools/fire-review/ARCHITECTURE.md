@@ -981,6 +981,49 @@ A1 樣板留給側欄 248.14 mm，1:1 繪製、刻意不調比例的圖例量回
 與測試專案內），**單元測試碰不到，只能實機驗**；C-35 的夾住情境本專案兩種圖框都踩不到，
 只有 `SheetLayoutTests` 的四項測試守門。
 
+#### 6.2.20 報告依實際結果記帳，不依計畫（C-33、C-30 的 (a)，2026-11-03）
+
+§6.2.19 把「沒有交出圖紙就整趟不留」補齊之後，剩下的問題全在**回報**那一層：模型確實乾淨了，
+但同一份報告的「逐項結果」「註記」與 `produced.legend` 仍在描述**計畫中**的產出。兩個缺陷同源
+（記帳依計畫、不依實際結果），一起修。
+
+- **被復原掉的圖例不許再被提起**（C-33 的 `produced.legend`）：圖例是先建立並 commit、最後才由外層
+  group 整批復原的（§6.2.8），所以 `LegendApplyResult` 身上的 id 在復原後指向一個**已經不存在的
+  元素**。新增 `LegendApplyResult.Discarded()`（清掉 `ViewId`／`ViewUniqueId`／`Created`／
+  `RememberedUniqueIds`，保留 `Failure`），由 `FireReviewDocumentModel.Discarded(result)` 在**每一條**
+  復原路徑上套用：量回／計畫阻斷、`dryRun`、`Assimilate` 沒 commit、例外。
+  **規則從 MCP 對應層搬到復原發生的那一刻**——原本 `FireReviewDocumentJson` 只在 `dryRun` 時把 id
+  換成 null，於是「不是 `dryRun` 的復原」（排版擋下、Revit 拒絕提交）照樣回報一個不存在的圖例視圖。
+  圖紙那邊不需要這一道：`SheetAssemblyResult` 自己決定結局，四個出口（`Preview`／`RolledBack`／
+  `BlockedByMeasured`／`Stopped`）本來就都不帶 `SheetUniqueId`。
+- **逐項結果改用「已復原」的語氣**（C-33 的「逐項結果」）：新增
+  `SheetAssemblyResultItem.UndoneText`（「已復原：原訂新增圖紙「X」」）與
+  `SheetAssemblyResult.StepTexts`，後者是**唯一**決定用哪種語氣的地方（`IsRolledBack` 為真就用
+  `UndoneText`），報告的「逐項結果」與 `Log` 都取用它。不在每個顯示端各判一次：忘了判的那一個
+  就是會說謊的那一個。
+  **兩種行不受復原影響**：`Unchanged` 本來就不是變更，沒有東西可復原；Revit 拒絕的那一步本來就
+  沒發生，復原不會取消這個資訊。
+  **`dryRun` 刻意不改**：預覽被問的是「會做什麼」，headline 與「模型變更」已經說了它是預覽，
+  它的步驟正是那個問題的答案，不是對模型的斷言。
+- **plan summary 自稱「本次計畫：」**（C-33 的「註記」）：`SheetAssemblyPlan.Summary` 與
+  `LegendUpdatePlan.Summary` 會被 `Builder` 餵進結果的「註記」，和真的發生過的步驟並排著讀，
+  而「建立圖例「X」」單獨看就是「這個視圖現在存在」。兩者的非阻斷分支都加上前綴；
+  **阻斷分支維持原句**（「…這次不建立也不更新圖紙。」已經在說「不會發生」，加前綴反而拗口）。
+- **視圖比例計入逐項結果與變更統計**（C-30 的 (a)）：`RevitSheetWriter.Apply` 寫入比例成功後
+  除了 `log.Note(fit.NoteFor(...))` 再加一行 `log.Did(SheetChange.Update, fit.StepFor(...))`。
+  新增 `ViewScaleFit.StepFor(viewName)` 回短名詞片語「視圖「X」的比例（1:100 → 1:300）」，
+  讓步驟讀成「已更新視圖「X」的比例（1:100 → 1:300）」。
+  **分工**：逐項結果**記帳**，註記**解釋**（為什麼改、會連帶影響哪些圖紙）；原本只有註記，
+  所以一次只改了比例的執行讀起來是「四行未變更」。
+
+`fatalError` 這個欄位名語意上不是 fatal error（它也裝「排版被擋下」的理由），**這次沒有改**：
+改欄位名是 MCP 回傳契約的破壞性變更，而欄位內容本身正確。
+
+**Application 層有 8 項新單元測試守門**（`SheetAssemblyResultTests` 5 項，`DocumentationReportTests`、
+`SheetAssemblyPlanTests`、`ViewScaleFitTests` 各 1 項；`LegendUpdatePlanTests` 與
+`SheetAssemblyPlanTests` 的既有測試另補了前綴斷言）。測試總數 2921 → **2929**，全部通過。
+`Discarded()` 的接線在外掛專案與 Revit adapter，**單元測試碰不到，尚未部署、尚未 MCP 實機重驗**。
+
 ### 6.3 待定
 
 - ~~摘要列的理由長度上限~~ **已定案**（2026-11-01，見 §6.2.12）：**斷行，不截斷**。寬度上限由

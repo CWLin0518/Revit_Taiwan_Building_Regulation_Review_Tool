@@ -455,7 +455,11 @@ public sealed class SheetAssemblyPlan
                 parts.Add("工作包記得的圖紙已不存在或不屬於本工具，改記這一次的圖紙");
             AppendCount(parts, "需人工處理 {0} 項", ManualActions.Count);
 
-            return string.Join("、", parts) + "。";
+            // Said to be a plan, because this sentence is carried into the result's 註記 and read
+            // there beside steps that did happen (驗證清單 C-33): 「建立圖紙…」on its own is read as
+            // a thing that was done, and a run that was undone would be describing outputs the user
+            // cannot find. The blocked wording above already says what it is and keeps its own voice.
+            return "本次計畫：" + string.Join("、", parts) + "。";
         }
     }
 

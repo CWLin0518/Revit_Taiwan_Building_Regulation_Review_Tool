@@ -248,6 +248,36 @@ public sealed class DocumentationReportTests
         Assert.Equal(2, report.Section(DocumentationReport.StepsTitle)!.Lines.Count);
     }
 
+    /// <summary>
+    /// 驗證清單 C-33: a run whose work was undone lists its steps as undone. The same report says in
+    /// 模型變更 that the model kept nothing, and 逐項結果 claiming 已新增 about a sheet that is not
+    /// there is the one line of it the user could act on and be wrong.
+    /// </summary>
+    [Fact]
+    public void The_steps_of_a_run_that_was_undone_do_not_claim_the_outputs_exist()
+    {
+        var builder = Builder();
+        builder.Did(SheetChange.Create, "圖紙 FR-1F：面積配置_1F_防火檢討圖說");
+        builder.Did(SheetChange.Create, "視埠「檢討平面圖」");
+
+        var sheet = builder.RolledBack("圖紙排版有必須先處理的問題，詳見下面的排版問題清單");
+        var report = DocumentationReport.Of(
+            "沒有寫入這次的圖說，模型沒有變更：圖紙排版有必須先處理的問題",
+            isPreview: false,
+            sheet: sheet);
+
+        var steps = report.Section(DocumentationReport.StepsTitle)!;
+
+        Assert.Equal(2, steps.Lines.Count);
+        Assert.All(steps.Lines, line => Assert.StartsWith("已復原：", line, StringComparison.Ordinal));
+        Assert.DoesNotContain("已新增圖紙 FR-1F：面積配置_1F_防火檢討圖說", steps.Lines);
+
+        // 模型變更 still has to say it, because that is the block a reader checks first.
+        Assert.Contains(
+            "沒有產生圖說，模型沒有留下這次的變更。",
+            report.Section(DocumentationReport.ChangesTitle)!.Lines);
+    }
+
     // --- 文字輸出 -----------------------------------------------------------------------------
 
     [Fact]

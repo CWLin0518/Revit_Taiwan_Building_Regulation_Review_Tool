@@ -74,6 +74,28 @@ public sealed class LegendApplyResult
     public static LegendApplyResult Without(string failure, IEnumerable<string> rememberedUniqueIds) =>
         new LegendApplyResult(ElementId.InvalidElementId, null, false, rememberedUniqueIds, failure);
 
+    /// <summary>
+    /// The same apply, after the caller's <see cref="TransactionGroup"/> was rolled back: the view
+    /// this printed is gone, so the result may no longer name it (驗證清單 C-33).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The legend is created and committed before <see cref="RevitSheetWriter.Assemble"/> can place
+    /// it, and it is the outer group that undoes it — so the writer cannot know this has happened,
+    /// and the ids it handed back outlive the elements they point at. A reader given those ids goes
+    /// looking for a view that is not there, which is worse than being told there is none.
+    /// </para>
+    /// <para>
+    /// <see cref="Created"/> goes with them: nothing was created. That a legend <em>would</em> have
+    /// been is in the plan and in the run's steps, which is where a preview's reader looks for it —
+    /// the same division <c>SheetAssemblyResult.Preview</c> already makes for the sheet.
+    /// <see cref="RememberedUniqueIds"/> empties because its first entry is the view that was undone
+    /// and nothing was written back.
+    /// </para>
+    /// </remarks>
+    public LegendApplyResult Discarded() => new LegendApplyResult(
+        ElementId.InvalidElementId, null, false, Array.Empty<string>(), Failure);
+
     public override string ToString() => HasView
         ? (Created ? "已建立圖例視圖" : "已更新圖例視圖")
         : Failure ?? "沒有圖例視圖";

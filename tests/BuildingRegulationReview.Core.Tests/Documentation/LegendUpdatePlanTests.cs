@@ -57,6 +57,11 @@ public sealed class LegendUpdatePlanTests
         Assert.False(plan.IsEmpty);
         Assert.True(plan.RequiresPackageUpdate);
         Assert.Contains("建立圖例", plan.Summary);
+
+        // 驗證清單 C-33: the legend is created and committed before the sheet can be placed on it,
+        // and the outer group is what undoes it — so this sentence, which reaches the result's 註記,
+        // has to read as a plan and not as a view that now exists.
+        Assert.StartsWith("本次計畫：", plan.Summary, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -305,6 +310,10 @@ public sealed class LegendUpdatePlanTests
         Assert.Empty(plan.ManualActions);
         Assert.Single(choice.Warnings);
         Assert.Contains("這次不建立圖例", plan.Summary);
+
+        // 驗證清單 C-33: this wording already says what will not happen, so it is left in its own
+        // voice rather than being prefixed into「本次計畫：…這次不建立圖例。」
+        Assert.Equal("沒有可用的圖例視圖或繪圖視圖類型，這次不建立圖例。", plan.Summary);
     }
 
     [Fact]

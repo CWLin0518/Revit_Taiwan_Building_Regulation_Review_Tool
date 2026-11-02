@@ -140,6 +140,27 @@ public class ViewScaleFitTests
         Assert.Contains("1:125", note);
     }
 
+    /// <summary>
+    /// 驗證清單 C-30 的 (a): a rescale is a change this run made to the model, so it is also one line
+    /// of the ledger — short, and a noun phrase, because the step puts 已更新 in front of it.
+    /// </summary>
+    [Fact]
+    public void TheStepIsOneCountableChangeAndNotTheWholeExplanation()
+    {
+        var fit = ViewScaleFit.Of(100, 450, 350, Slot(405, 574))!;
+        var step = fit.StepFor("FL2 檢討平面");
+
+        Assert.Equal("視圖「FL2 檢討平面」的比例（1:100 → 1:125）", step);
+        Assert.Equal(
+            "已更新視圖「FL2 檢討平面」的比例（1:100 → 1:125）",
+            new SheetAssemblyResultItem(SheetChange.Update, step).Text);
+
+        // Why it was done and what else it affects stay in the note: the ledger counts, the note
+        // explains, and printing the explanation twice reads as two findings.
+        Assert.DoesNotContain("放得進", step);
+        Assert.DoesNotContain("其他用到同一個視圖", step);
+    }
+
     [Fact]
     public void ALockedScaleIsSaidWithTheScaleTheViewStillReports()
     {

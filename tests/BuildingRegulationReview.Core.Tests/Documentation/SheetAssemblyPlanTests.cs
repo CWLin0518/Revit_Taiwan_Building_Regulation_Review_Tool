@@ -79,6 +79,29 @@ public sealed class SheetAssemblyPlanTests
         Assert.Empty(plan.ManualActions);
         Assert.Contains("建立圖紙", plan.Summary);
         Assert.Contains("新增視埠 2 個", plan.Summary);
+
+        // 驗證清單 C-33: this sentence is carried into the result's 註記, where it is read beside
+        // steps that did happen — so it has to say that it is a plan. A run that was undone would
+        // otherwise be describing a sheet and three viewports the user cannot find.
+        Assert.StartsWith("本次計畫：", plan.Summary, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 驗證清單 C-33: the blocked wording is already in the right voice — it says what will not
+    /// happen — so it keeps it rather than being prefixed into「本次計畫：…這次不建立也不更新圖紙。」
+    /// </summary>
+    [Fact]
+    public void A_plan_that_cannot_run_says_so_without_calling_itself_a_plan()
+    {
+        var layout = SheetLayout.Arrange(
+            SheetLayoutTemplate.Default,
+            new[] { new SheetSlotRequest("plan", SheetSlotKind.ReviewPlan, "檢討平面圖", 2000, 2000) });
+        Assert.False(layout.CanBePlaced, "這個排版必須是放不下的，後面的斷言才有意義");
+
+        var plan = SheetAssemblyPlan.Build(layout, DefaultName, DefaultNumber, Views());
+
+        Assert.True(plan.BlockedByLayout);
+        Assert.Equal("圖紙排版有必須先處理的問題，這次不建立也不更新圖紙。", plan.Summary);
     }
 
     [Fact]
