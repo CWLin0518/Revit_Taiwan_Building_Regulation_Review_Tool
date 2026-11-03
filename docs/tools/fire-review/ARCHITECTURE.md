@@ -994,8 +994,21 @@ A1 樣板留給側欄 248.14 mm，1:1 繪製、刻意不調比例的圖例量回
   復原路徑上套用：量回／計畫阻斷、`dryRun`、`Assimilate` 沒 commit、例外。
   **規則從 MCP 對應層搬到復原發生的那一刻**——原本 `FireReviewDocumentJson` 只在 `dryRun` 時把 id
   換成 null，於是「不是 `dryRun` 的復原」（排版擋下、Revit 拒絕提交）照樣回報一個不存在的圖例視圖。
-  圖紙那邊不需要這一道：`SheetAssemblyResult` 自己決定結局，四個出口（`Preview`／`RolledBack`／
-  `BlockedByMeasured`／`Stopped`）本來就都不帶 `SheetUniqueId`。
+- **被復原掉的圖紙也不許再被提起**（C-33 的 `produced.sheet`，2026-11-03 code review 的 I-1 補修）：
+  `SheetAssemblyResult` 的四個出口（`Preview`／`RolledBack`／`BlockedByMeasured`／`Stopped`）本來就
+  都不帶 `SheetUniqueId`，但**還有第五條出口**：`Builder.Complete()` 是在視埠放好、外層 group **還開著**
+  的時候就交出去的，所以「`Assimilate` 沒 commit」與「之後拋例外」這兩條路會在它背後把圖紙撤掉，
+  留下一份 `SheetUniqueId` 有值、`SheetCreated` 為真、逐項結果說「已新增圖紙」的結果——正是 C-33
+  原本的病徵，只是換到比較罕見的路徑。新增 `SheetAssemblyResult.AsRolledBack(reason)`（丟掉
+  `SheetUniqueId`、`SheetCreated`、`RequiresPackageUpdate`，`IsRolledBack` 設真，`FatalError` 取
+  既有的或傳入的理由），由同一個 `Discarded(result)` 套用，**語氣仍然只有一個地方決定**。
+  **`SheetUniqueId` 為 null 就是「沒有東西可收回」的全部判準**：四個既有出口因此是 no-op，
+  `Preview` 不會被改寫成「已復原」（預覽被問的是「會做什麼」，C-36），`BlockedByMeasured`
+  也不會因此掉了它刻意保留的量回排版（C-32）。
+  **`MeasuredLayout` 保留**（與 `Builder.RolledBack` 不同）：那是尺寸、不是讀者會去找的 id，
+  呼叫端在這一刻之前就已經把自己的 `Layout` 讀走了（`FireReviewDocumentModel` 的
+  `result.Layout = sheet.MeasuredLayout ?? sheetPlan.Layout`），丟掉只會讓
+  `BlockedByMeasuredLayout` 在「被別的原因復原」的執行上變成 false。
 - **逐項結果改用「已復原」的語氣**（C-33 的「逐項結果」）：新增
   `SheetAssemblyResultItem.UndoneText`（「已復原：原訂新增圖紙「X」」）與
   `SheetAssemblyResult.StepTexts`，後者是**唯一**決定用哪種語氣的地方（`IsRolledBack` 為真就用
@@ -1019,10 +1032,16 @@ A1 樣板留給側欄 248.14 mm，1:1 繪製、刻意不調比例的圖例量回
 `fatalError` 這個欄位名語意上不是 fatal error（它也裝「排版被擋下」的理由），**這次沒有改**：
 改欄位名是 MCP 回傳契約的破壞性變更，而欄位內容本身正確。
 
-**Application 層有 8 項新單元測試守門**（`SheetAssemblyResultTests` 5 項，`DocumentationReportTests`、
-`SheetAssemblyPlanTests`、`ViewScaleFitTests` 各 1 項；`LegendUpdatePlanTests` 與
-`SheetAssemblyPlanTests` 的既有測試另補了前綴斷言）。測試總數 2921 → **2929**，全部通過。
-`Discarded()` 的接線在外掛專案與 Revit adapter，**單元測試碰不到，尚未部署、尚未 MCP 實機重驗**。
+**Application 層有 11 項新單元測試守門**（`SheetAssemblyResultTests` 8 項——其中 3 項是 I-1 的
+`AsRolledBack`——`DocumentationReportTests`、`SheetAssemblyPlanTests`、`ViewScaleFitTests` 各 1 項；
+`LegendUpdatePlanTests` 與 `SheetAssemblyPlanTests` 的既有測試另補了前綴斷言）。
+測試總數 2921 → **2932**，全部通過。
+
+**驗證狀態**：`Discarded()` 的接線在外掛專案與 Revit adapter，**單元測試碰不到**。
+已於 2026-11-03 第 31 輪部署並實機驗過**兩條**復原路徑（計畫阻斷、量回阻斷，逐字證據見
+`docs/verification/log.md`）。剩下**兩條**——`Assimilate` 沒 commit、之後拋例外——**MCP 無法製造**
+（要讓 Revit 拒絕提交交易群組），也就是 I-1 補修的那兩條；它們只有上面的單元測試與程式審查守門，
+已登記在 `docs/verification/checklist.md`。I-1 本身的改動**尚未部署、尚未 MCP 實機重驗**。
 
 ### 6.3 待定
 

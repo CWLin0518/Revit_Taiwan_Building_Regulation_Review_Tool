@@ -254,6 +254,52 @@ public sealed class SheetAssemblyResult
             : package.WithSheet(SheetUniqueId);
     }
 
+    /// <summary>
+    /// The same assembly, said by a run whose work was undone after this result was built: the sheet
+    /// it names is no longer in the model, so the result may not go on naming it (驗證清單 C-33).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <see cref="Builder.Complete"/> is handed back as soon as the viewports are placed, while the
+    /// transaction group above the assembly is still open. A commit that group cannot make, or an
+    /// exception raised after it, undoes the sheet — and leaves a result still reporting its
+    /// <see cref="SheetUniqueId"/>, <see cref="SheetCreated"/> and 已新增 steps for a sheet the user
+    /// will not find. The other four outcomes already know they kept nothing
+    /// (<see cref="Builder.Preview"/>, <see cref="Builder.RolledBack"/>,
+    /// <see cref="Builder.BlockedByMeasured"/>, <see cref="Builder.Stopped"/>), which is why
+    /// <see cref="SheetUniqueId"/> being null is the whole test for having nothing to take away: a
+    /// preview was asked what <em>would</em> happen and keeps its steps as planned, and this must
+    /// not rewrite them (驗證清單 C-36).
+    /// </para>
+    /// <para>
+    /// <see cref="MeasuredLayout"/> is kept, unlike <see cref="Builder.RolledBack"/>: it is sizes
+    /// rather than an id a reader can go looking for, the caller has already read its own layout off
+    /// it by this point, and dropping it would turn <see cref="BlockedByMeasuredLayout"/> false on a
+    /// run that was undone for an unrelated reason.
+    /// </para>
+    /// </remarks>
+    /// <param name="reason">
+    /// Why the work was undone, for <see cref="FatalError"/>. Ignored when this result already
+    /// carries one — the earlier reason is the more specific of the two.
+    /// </param>
+    public SheetAssemblyResult AsRolledBack(string? reason)
+    {
+        if (SheetUniqueId is null) return this;
+
+        return new SheetAssemblyResult(
+            PackageId,
+            null,
+            false,
+            false,
+            Items,
+            Notes,
+            ManualActions,
+            FatalError ?? (string.IsNullOrWhiteSpace(reason) ? "原因不明" : reason!.Trim()),
+            true,
+            false,
+            MeasuredLayout);
+    }
+
     public string Summary
     {
         get

@@ -263,7 +263,7 @@ namespace BuildingRegulationReview.FireReview
                     result.Blocked = "製作圖說時發生錯誤，已整批復原，模型沒有變更。";
                     result.Saved = false;
                     result.Package = package;
-                    Discarded(result);
+                    result = Discarded(result);
                     notes.Manual(
                         "防火檢討圖說",
                         "Revit 回報：" + exception.Message,
@@ -275,26 +275,31 @@ namespace BuildingRegulationReview.FireReview
 
         /// <summary>
         /// Said once, for every path that rolls the outer group back: the model kept nothing of this
-        /// run, so the result may not go on naming the legend it printed (驗證清單 C-33).
+        /// run, so the result may not go on naming what it produced (驗證清單 C-33).
         /// </summary>
         /// <remarks>
         /// <para>
-        /// Only the legend needs it. <see cref="SheetAssemblyResult"/> decides its own outcome and
-        /// already withholds its sheet's id on every path that does not keep one
-        /// (<c>SheetAssemblyResult.Preview</c>, <c>RolledBack</c>, <c>BlockedByMeasured</c>,
-        /// <c>Stopped</c>), whereas <see cref="RevitLegendWriter"/> hands back ids from inside a
-        /// transaction it committed and cannot see the group above it being undone.
+        /// Both halves need it, for the same reason and at different moments.
+        /// <see cref="RevitLegendWriter"/> hands back ids from inside a transaction it committed and
+        /// cannot see the group above it being undone. <see cref="SheetAssemblyResult"/> withholds
+        /// its sheet's id on the four outcomes that know they kept nothing
+        /// (<c>Preview</c>, <c>RolledBack</c>, <c>BlockedByMeasured</c>, <c>Stopped</c>) — but
+        /// <c>Complete()</c> is handed back while this group is still open, so the commit it cannot
+        /// make and the exception after it are undone behind its back
+        /// (<see cref="SheetAssemblyResult.AsRolledBack"/>, which is a no-op on the four that
+        /// already name no sheet).
         /// </para>
         /// <para>
         /// Here rather than in each reader, which is where it used to be: the MCP mapping withheld
         /// the ids on a <c>dryRun</c> and nowhere else, so the rollbacks that are not previews —
         /// a 排版 that had to be dealt with first, a commit Revit refused — went on reporting a
-        /// legend view that was no longer in the model.
+        /// legend view and a sheet that were no longer in the model.
         /// </para>
         /// </remarks>
         private static FireReviewDocumentResult Discarded(FireReviewDocumentResult result)
         {
             if (result.LegendApplied != null) result.LegendApplied = result.LegendApplied.Discarded();
+            if (result.Sheet != null) result.Sheet = result.Sheet.AsRolledBack(result.Blocked);
             return result;
         }
 

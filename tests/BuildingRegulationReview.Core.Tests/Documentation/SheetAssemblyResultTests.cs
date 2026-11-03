@@ -618,6 +618,104 @@ public sealed class SheetAssemblyResultTests
     }
 
     /// <summary>
+    /// A finished assembly whose transaction group could not be committed: the sheet was built, the
+    /// result was handed back, and then the model kept none of it (驗證清單 C-33). It may not go on
+    /// reporting the sheet — a reader sent to that id finds nothing there.
+    /// </summary>
+    [Fact]
+    public void A_finished_run_undone_above_it_stops_naming_the_sheet_the_model_did_not_keep()
+    {
+        var builder = Builder();
+        builder.Sheet(SheetId, created: true);
+        builder.Did(SheetChange.Create, "圖紙「面積配置_1F_防火檢討圖說」");
+        builder.Did(SheetChange.Create, "視埠「檢討平面圖」");
+        var finished = builder.Complete();
+
+        Assert.Equal(SheetId, finished.SheetUniqueId);
+        Assert.False(finished.IsRolledBack);
+
+        var undone = finished.AsRolledBack("Revit 未能提交防火檢討圖說，模型沒有變更。");
+
+        Assert.Null(undone.SheetUniqueId);
+        Assert.False(undone.SheetCreated);
+        Assert.True(undone.IsRolledBack);
+        Assert.True(undone.IsStopped);
+        Assert.False(undone.IsComplete);
+        Assert.False(undone.IsPreview);
+        Assert.False(undone.RequiresPackageUpdate, "沒有留下圖紙，工作包就沒有要記的東西");
+        Assert.Equal("Revit 未能提交防火檢討圖說，模型沒有變更。", undone.FatalError);
+
+        // The steps are still listed — they are what was attempted — but every one of them now says
+        // it was undone, and 已新增 about this sheet is exactly the sentence that must not survive.
+        Assert.Equal(
+            new[] { "已復原：原訂新增圖紙「面積配置_1F_防火檢討圖說」", "已復原：原訂新增視埠「檢討平面圖」" },
+            undone.StepTexts);
+        Assert.DoesNotContain("已新增圖紙「面積配置_1F_防火檢討圖說」", undone.StepTexts);
+        Assert.DoesNotContain("已新增視埠「檢討平面圖」", undone.StepTexts);
+
+        var package = Package("sheet-from-the-last-real-run");
+        Assert.Same(package, undone.Remember(package));
+    }
+
+    /// <summary>
+    /// The four outcomes that already know they kept nothing need no undoing, and must come back
+    /// untouched: a preview was asked what <em>would</em> happen, so rewriting its steps into
+    /// 已復原 would answer a question nobody asked (驗證清單 C-36), and the rollback that kept its
+    /// measurement keeps the numbers the user has to act on (驗證清單 C-32).
+    /// </summary>
+    [Fact]
+    public void An_outcome_that_already_named_no_sheet_is_handed_back_exactly_as_it_was()
+    {
+        var builder = Builder();
+        builder.Sheet(SheetId, created: true);
+        builder.Did(SheetChange.Create, "圖紙「面積配置_1F_防火檢討圖說」");
+
+        var preview = builder.Preview();
+        Assert.Same(preview, preview.AsRolledBack("Revit 未能提交防火檢討圖說，模型沒有變更。"));
+        Assert.True(preview.IsPreview);
+        Assert.False(preview.IsRolledBack, "試跑沒有動過模型，不得被改寫成「已全部復原」");
+        Assert.Equal(new[] { "已新增圖紙「面積配置_1F_防火檢討圖說」" }, preview.StepTexts);
+
+        var rolledBack = builder.RolledBack("Revit 無法提交視埠的排列。");
+        Assert.Same(rolledBack, rolledBack.AsRolledBack("別的原因"));
+        Assert.Equal("Revit 無法提交視埠的排列。", rolledBack.FatalError);
+
+        var measuredBuilder = Builder(MeasuredIntoTrouble(out var measured));
+        measuredBuilder.Sheet(SheetId, created: true);
+        measuredBuilder.Measured(measured);
+        var blockedByMeasured = measuredBuilder.BlockedByMeasured("量回來的排版放不下");
+        Assert.Same(blockedByMeasured, blockedByMeasured.AsRolledBack("別的原因"));
+        Assert.True(blockedByMeasured.BlockedByMeasuredLayout, "量回阻斷的那一份不能因此變成別的失敗");
+
+        var stopped = Builder(BlockedPlan()).Stopped("圖紙排版有必須先處理的問題");
+        Assert.Same(stopped, stopped.AsRolledBack("別的原因"));
+        Assert.False(stopped.IsRolledBack, "從未動過模型的執行不得被說成已復原");
+
+        var nothing = SheetAssemblyResult.Nothing(PackageId);
+        Assert.Same(nothing, nothing.AsRolledBack("別的原因"));
+    }
+
+    /// <summary>
+    /// What was measured off the sheet is sizes, not an id anyone can go looking for, so it survives
+    /// the rollback — and a run undone with nothing said about why still has to say something.
+    /// </summary>
+    [Fact]
+    public void A_run_undone_above_it_keeps_its_measurement_and_always_gives_a_reason()
+    {
+        var builder = Builder(MeasuredIntoTrouble(out var measured));
+        builder.Sheet(SheetId, created: true);
+        builder.Did(SheetChange.Create, "圖紙「面積配置_1F_防火檢討圖說」");
+        builder.Measured(measured);
+
+        var undone = builder.Complete().AsRolledBack(null);
+
+        Assert.Same(measured, undone.MeasuredLayout);
+        Assert.Equal("原因不明", undone.FatalError);
+        Assert.Equal("圖說圖紙組裝失敗，已全部復原，模型沒有任何變更：原因不明", undone.Summary);
+        Assert.Equal("原因不明", builder.Complete().AsRolledBack("   ").FatalError);
+    }
+
+    /// <summary>
     /// A <c>dryRun</c> that measured a blocked arrangement is still a preview — it changed nothing —
     /// but it has to carry the finding, because「正式產生會停下來」is the answer the user asked for.
     /// </summary>

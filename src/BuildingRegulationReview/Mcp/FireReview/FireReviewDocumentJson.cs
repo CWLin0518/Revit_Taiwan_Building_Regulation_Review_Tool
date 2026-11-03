@@ -157,7 +157,6 @@ namespace BuildingRegulationReview.Mcp.FireReview
             var legend = result.LegendApplied;
             var plan = result.SheetPlan;
 
-
             return new JsonObject
             {
                 // Saved is the package's record of its outputs, not the sheet: a preview writes

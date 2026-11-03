@@ -4447,6 +4447,172 @@ headline（`produced.sheet.summary`）：
 
 ---
 
+## 第 32 輪：2026-11-03 `5803732..HEAD` 的 subagent code review 與 I-1 補修（未動模型）
+
+本輪做的是 AGENT.md 原則 5 要求的 code review（由 `code-reviewer` subagent 執行，不是寫程式的
+同一個代理自審），範圍是 `5803732..HEAD` 的三個 commit：`a63f58a`（唯一有程式改動的）、
+`4f44f71`、`3de1933`（純文件）。**本輪沒有 `dryRun=false`，模型淨變更為零。**
+
+### 一、review 的 MCP 與法規核對做法
+
+- **MCP 實機驗證引用第 31 輪，未重跑那兩條 `dryRun=false` 的復原路徑**（配方、前後對照、三重
+  復原查核與 FL2 逐位元回歸已齊全，重跑只會再動一次模型）。reviewer 另補了四個讀取呼叫與
+  **一次 FL2 `dryRun=true`**：
+  - `revit_status` → Revit 2024 `24.3.50.51`、`建築防火檢討1.rvt`、`isModified:true`、
+    作用中視圖 `332394`、`revitResponsive:true`，`recentCalls` 十筆正是第 31 輪留下的。
+  - `fire_review_list_packages` → FL1 `c42c34fd-…`（`Stale`，**全程未碰**）、
+    FL2 `7f463a20-…`（`Reviewed`、`boundaryRevision:12`）、FL3 `92f834e5-…`（`Reviewed`）。
+  - `fire_review_document_get_output`（FL3）→ `remembered.sheetUniqueId:null`、
+    `remembered.legendViewUniqueIds:[]`、`sheet:null`、`legends:[]`、
+    `missingLegendUniqueIds:[]`、`notes:[]`。**獨立證實第 31 輪兩條復原路徑零殘留。**
+  - `fire_review_document_run`（FL2、`dryRun:true`、`lineLimit:0`，第 31 輪 §四同配方）→
+    headline「試算結果（模型未變更）：未變更 4 項、需人工處理 2 項。」，三個 slot
+    `plan 13.457258621534834 / 213.88614248432066 / 308.05748275693037 × 166.2277150313587`、
+    `legend 332.972 / 262.10271742734005 / 338.02799999999996 × 155.98000000000002`、
+    `diagram 449.9169999999999 / 11.319405318083469 / 104.13800000000006 × 75.54662421851313`
+    ——**與基線逐位元相同**。這一筆同時是 I-2 的證據（見下）。
+  - `fire_review_document_get_output`（FL2，上一步之後）→ 圖紙 `332577`／`FR-FL2`／圖框 `A0 : A0`、
+    三個視埠四個數字逐位元相同、圖例 `332394`／`lineCount:33`／`swatchCount:11`、
+    `missingLegendUniqueIds:[]`。**dryRun 零殘留。**
+- **法規核對未呼叫 `taiwan-building-code`，理由是 diff 內沒有法規引用變動。** 查核指令
+  `git diff 5803732..HEAD | grep -E "^[+-][^+-]" | grep -E "第[ ]?[0-9]+[ ]?條|建築技術規則|台內營|營建署|函釋|釋示"`
+  → **零命中**（`+`／`-` 行皆無）。
+- **建置與測試由 reviewer 實跑**：`dotnet build BuildingRegulationReview.sln -c Release` 0 錯 0 警告、
+  `dotnet test -c Release` 2929 通過 0 失敗 0 略過（與 §6.2.20 寫的數字一致）。
+  `dotnet` 不在 PATH，用 `C:\Program Files\dotnet\dotnet.exe` 全路徑。
+
+### 二、review 結論：Critical 0、Important 3
+
+分層與專案規範**全部通過**：`ViewScaleFit.StepFor`／`UndoneText`／`StepTexts` 都在 Application、
+不碰 Revit API 與 WPF；`LegendApplyResult.Discarded()` 在 Revit adapter（用到 `ElementId`，位置正確）；
+`FireReviewDocumentJson.cs` 在**外掛專案**的 `Mcp/` 資料夾、不是 `BuildingRegulationReview.Mcp` 專案，
+**ADR-0004 沒有被破壞**；Transaction 邊界完全沒動（`log.Did` 只是記憶體記帳）；
+註解語言、使用者可見字串不引 SPEC 章號、公釐／feet 分界、UniqueId 查找原則都符合。
+**不得改字串清單逐一比對過**：`a63f58a` 只「新增」前綴與新格式，清單上的既有字串在 diff 裡完全沒出現。
+沒有重複實作 `DESIGN.md` §4 的共用元件。安全面無可報項目。
+
+### 三、I-1（Important，本輪已修）：圖紙側還有第五條出口
+
+`a63f58a` 的 `Discarded()` 只處理 legend，理由寫在它自己的 XML doc 與 §6.2.20：
+「`SheetAssemblyResult` 的四個出口（`Preview`／`RolledBack`／`BlockedByMeasured`／`Stopped`）
+本來就都不帶 `SheetUniqueId`」。**這個前提漏了第五條出口**：`Builder.Complete()` 是在視埠放好、
+外層 `TransactionGroup` **還開著**的時候就交出去的，所以
+
+- `FireReviewDocumentModel.cs` 的 `Assimilate() != Committed` 那條路、
+- 以及它之後的 `catch (Exception)` 那條路
+
+拿到的 `result.Sheet` 是 `Complete()`：`IsRolledBack=false`、`SheetUniqueId` 有值、
+`SheetCreated` 可能為真。於是同一份報告會同時說兩件相反的事——headline 與「模型變更」正確說
+「沒有產生圖說，模型沒有留下這次的變更。」，但「逐項結果」仍讀成「已新增圖紙「…」」，
+`produced.sheet` 仍回 `uniqueId`／`elementId`／`created:true`／`isRolledBack:false` 與
+「建立圖紙與視埠 N 項…」的 summary。**這正是 C-33 當初被記下的症狀，只是換到罕見路徑。**
+
+**修法**：新增 `SheetAssemblyResult.AsRolledBack(reason)`（丟掉 `SheetUniqueId`、`SheetCreated`、
+`RequiresPackageUpdate`，`IsRolledBack` 設真，`FatalError` 取既有的或傳入的理由；空白理由→「原因不明」），
+由同一個 `Discarded(result)` 套用，所以**語氣仍然只有一個地方決定**。
+兩個刻意的設計決定：
+
+1. **`SheetUniqueId` 為 null 就是「沒有東西可收回」的全部判準**，四個既有出口因此是 no-op
+   （回傳 `this`）。這一點是必要的，不是保險：`Preview()` 的 `IsRolledBack` 是 false，若被改成真，
+   `StepTexts` 會把預覽的步驟改寫成「已復原：原訂…」，推翻 C-36 刻意的決定（預覽被問的是
+   「會做什麼」）；`BlockedByMeasured()` 若走進去會掉了它刻意保留的 `MeasuredLayout`，
+   讓 `BlockedByMeasuredLayout` 變成 false，推翻 C-32 的旗標。
+2. **`MeasuredLayout` 保留**（與 `Builder.RolledBack` 不同）：那是尺寸、不是讀者會去找的 id，
+   呼叫端在這一刻之前就已經把 `result.Layout = sheet.MeasuredLayout ?? sheetPlan.Layout` 讀走了，
+   丟掉只會讓「被別的原因復原」的執行上 `BlockedByMeasuredLayout` 變成 false。
+
+**這兩條路 MCP 無法製造**（要讓 Revit 拒絕提交交易群組），所以列為「無法實機驗、只靠單元測試
+與程式審查」，已登記在 checklist 的 C-33 列。**I-1 的改動尚未部署。**
+
+### 四、I-2（Important，待使用者決定，本輪未改）
+
+`a63f58a` 讓 `dryRun` 也走 `Discarded()`，而 `LegendApplyResult.Discarded()` 清掉
+`ViewId`／`ViewUniqueId`／`Created`，`HasView` 跟著變 false。**修法前 `hasView` 與 `created`
+不受 `dryRun` 影響**（當時只有三個 id 欄位被換成 null），所以試跑的 `produced.legend` 比修法前
+少了兩個欄位。reviewer 實跑的那次 FL2 `dryRun=true` 回：
+
+```
+legend: { hasView:false, viewUniqueId:null, viewElementId:null, created:false,
+          failure:null, rememberedUniqueIds:[] }
+```
+
+但**同一份 payload** 的 `layout.slots` 裡有量到實際尺寸的 `legend` slot（338.028 × 155.98），
+而 `get_output` 證明模型裡確實有這個圖例（`332394`／`cbd36a6b-…-0005126a`）、套件也記著它。
+三個具體後果：
+
+1. **`hasView:false` ＋ `failure:null` 在修法前是不可能出現的組合**（沒有圖例一定有 `failure`
+   說原因），代理很合理會讀成「這張圖紙沒有圖例」。
+2. MCP **沒有**輸出 legend plan 區塊（`grep legendPlan src/BuildingRegulationReview/Mcp/` 零命中），
+   所以試跑時「會建立／更新哪個圖例」只剩報告「註記」裡那行中文字（「本次計畫：建立圖例「X」。」），
+   沒有任何結構化欄位。
+3. 這與圖紙側**刻意相反**的決定不一致：`StepTexts` 特別保留預覽的「已新增圖紙…」，理由是
+   「預覽被問的是會做什麼」；legend 這邊卻把「會建立」抹掉了。
+
+**兩個候選改法**（是 MCP 回傳契約的決定，要使用者點頭）：(i) `dryRun` 走 `Discarded()` 時
+**只清 id 與 `RememberedUniqueIds`**（＝修法前的範圍）、保留 `Created`／`HasView`；
+(ii) 在 `legend` 物件**加一個 `isDiscarded` 欄位**，讓 `hasView:false` 不要承載兩種意思。
+決定之後要同步 §6.2.20 與 checklist 的 C-33 列。
+
+### 五、I-3（Important，本輪已修）：同一分支內三份文件互相打架
+
+§6.2.20 結尾原本寫「`Discarded()` 的接線…**尚未部署、尚未 MCP 實機重驗**」，但同一批的
+`3de1933`（log 第 31 輪）與 checklist 的 C-33 列都已記「11-03 第 31 輪部署並驗證通過」。
+已改成分開陳述：**兩條**路（計畫阻斷、量回阻斷）第 31 輪驗過；**兩條**（`Assimilate` 沒 commit、
+之後拋例外）MCP 無法製造，只有單元測試與程式審查守門——剛好就是 I-1 補修的那兩條。
+（`:980` 關於 C-34 的同一句話也已被第 29 輪推翻，屬既有問題、不在這次 diff 內，本輪未動。）
+
+### 六、review 的四項 Suggestion，本輪處理了兩項
+
+1. ✅ `FireReviewDocumentModel.cs` 的 `catch` 路徑原本寫 `Discarded(result);` 丟掉回傳值，
+   其他三處寫 `return Discarded(result);`。方法是靠 mutate 生效，兩種寫法都能跑，但容易讓人
+   以為漏了賦值。改成 `result = Discarded(result);`。
+2. ✅ `FireReviewDocumentJson.cs` 刪 `legendIdsResolve` 後留下的連續兩個空行，已清掉。
+3. ⬜ `SheetAssemblyResult.Summary` 的「更新 N 項」同時裝「移動視埠」與「視圖比例」兩種
+   `SheetChange.Update`，而 plan summary 分得比較細（「移動視埠 N 個」）。目前靠逐項結果的文字
+   區分，reviewer 判定可接受；要讓 headline 自己說清楚就得分開計數。**未改。**
+4. ⬜ `StepTexts` 每次 getter 都新建 `ReadOnlyCollection`（與既有 `Problems` 同風格）。
+   只有 `Log` 與 `DocumentationReport.Of` 各取一次，無效能問題。**未改。**
+
+### 七、review 肯定的部分（照抄結論，避免後人重新懷疑）
+
+- **規則搬家的方向正確**：修法前 `FireReviewDocumentJson` 只在 `dryRun` 擋 id，於是「不是
+  `dryRun` 的復原」照樣回報不存在的圖例視圖。把判斷移到復原發生的那一刻**消掉了一整類漏判**，
+  不是搬動症狀。
+- **`UndoneText` 把復原放在它所復原的動作前面**（「已復原：原訂新增圖紙「X」」），不會先讀到
+  「已新增」再被否定；`Unchanged`（本來就不是變更）與失敗行（本來就沒發生）不受影響的推理站得住。
+- **C-30 (a) 的分工乾淨**：逐項結果記帳、註記解釋，`StepFor` 刻意做成名詞片語讓 `log.Did`
+  加「已更新」。
+- **測試不只斷言新字串，也斷言「不該出現什麼」與「哪一條路刻意不改」**：
+  `Assert.DoesNotContain("已新增…")`、預覽的 `StepTexts` 維持原樣、兩個 plan 的阻斷分支維持原句
+  各有獨立測試。
+
+### 八、本輪的建置與測試
+
+`dotnet build BuildingRegulationReview.sln -c Release` **0 錯誤 0 警告**；
+外掛專案 `src/BuildingRegulationReview/BuildingRegulationReview.csproj` 單獨建置（不在 sln 內）
+**0 錯誤 0 警告**；`dotnet test -c Release` **2932 通過、0 失敗、0 略過**
+（2929 → 2932，I-1 新增 3 項：`AsRolledBack` 的轉換、四個既有出口是 no-op、
+`MeasuredLayout` 保留＋空白理由退回「原因不明」）。
+
+### 九、本輪沒做到的
+
+- **I-1 的改動尚未部署、尚未 MCP 實機重驗**，且它修的那兩條路 MCP 本來就製造不出來。
+- **I-2 未改**：是 MCP 回傳契約的決定，要使用者在兩個候選改法之間選（第四節）。
+- **三項人工驗證（V-44 第 2 項、V-36 ⑤、V-37 第 4 項）仍全部未做**，使用者尚未回報。
+- **V-37 第 5 項改記成「驗不到（結構性）」仍待使用者點頭。**
+- **C-32 的 (b) 仍未開工**：還要先問使用者做 (b)、(c) 或兩者組合。
+- 第 79 條之 1 仍未能逐字核對（`taiwan-building-code` 取不到本文；既有規則集字串、不在 diff 內）。
+
+### 十、Revit 現況
+
+**本輪完全沒有 `dryRun=false`。** reviewer 的四個讀取呼叫與一次 FL2 `dryRun=true` 零殘留
+（第一節逐字），FL2 的圖紙 `332577`、三個視埠、圖例 `332394` 全部等於基線；
+FL3 仍完全沒有圖說產出；FL1 的 1.1 run **全程未碰**。
+模型 `建築防火檢討1.rvt` 仍 `isModified:true`、未存檔。
+**跑在 Revit 裡的外掛仍是 `a63f58a` 的建置（DLL 03:23），不含本輪的 I-1 補修。**
+
+---
+
 ## 附註：以下**不是**驗證項目，是待決定的事
 
 放在這裡只為了不讓它們混進上面的清單。這幾項都**不必開 Revit**，是要不要改的決定：
