@@ -195,26 +195,30 @@ public class LegendDrawingTests
     }
 
     [Fact]
-    public void ALineWithoutAColourHasNoSwatch()
+    public void ALineWithNeitherAColourNorAStyleHasNoSample()
     {
         var drawing = Typical().Draw(TextHeightMm);
 
+        // A sample is drawn for a colour or for a 圖式 — the six 圖式 carry no colour of their own
+        // but are samples all the same (table spec §4, ReviewTableSymbol.StyleKey).
         foreach (var line in drawing.Lines)
-            Assert.Equal(line.Color.HasValue, line.Swatch.HasValue);
+            Assert.Equal(line.Color.HasValue || line.FillPatternName is not null, line.Swatch.HasValue);
     }
 
     [Fact]
-    public void ALegendWithNoColoursAtAllReservesNoSwatchColumn()
+    public void TheTablesSymbolsReserveTheSwatchColumnEvenWithNoColouredRow()
     {
         var text = Legend(new LegendBlock(LegendBlockKind.FireResistanceByType, new[] { new LegendRow("甲區", "1,480.00 ㎡") }));
         var coloured = Legend(new LegendBlock(LegendBlockKind.FireResistanceByType, new[] { new LegendRow("甲區", "1,480.00 ㎡", Red) }));
 
-        var withoutSwatches = text.Draw(TextHeightMm);
-        var withSwatches = coloured.Draw(TextHeightMm);
+        var withoutColours = text.Draw(TextHeightMm);
+        var withColours = coloured.Draw(TextHeightMm);
 
-        // Nothing to show means no empty gutter: the lines start at the padding.
-        Assert.True(withoutSwatches.Lines.All(line => line.TextRegion.LeftMm < withSwatches.Lines[0].TextRegion.LeftMm));
-        Assert.True(withSwatches.WidthMm > withoutSwatches.WidthMm);
+        // The 檢討表 is always printed and six of its seven sections have a 圖式, so the column is
+        // there whether or not a row is coloured — and both drawings reserve the same gutter, which
+        // is what stops a colourless run from coming out a different width than a coloured one.
+        Assert.Equal(withColours.Lines[0].TextRegion.LeftMm, withoutColours.Lines[0].TextRegion.LeftMm, 9);
+        Assert.Contains(withoutColours.Lines, line => line.Swatch.HasValue && !line.Color.HasValue);
     }
 
     [Fact]

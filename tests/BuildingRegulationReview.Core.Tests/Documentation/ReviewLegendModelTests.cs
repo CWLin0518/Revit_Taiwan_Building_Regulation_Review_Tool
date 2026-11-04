@@ -191,7 +191,7 @@ public class ReviewLegendModelTests
     }
 
     [Fact]
-    public void AColourColumnIsAskedForOnlyWhenThereAreSwatches()
+    public void TheSlotAsksForTheSameColourColumnWithOrWithoutColouredRows()
     {
         var withSwatch = Legend(new LegendBlock(
             LegendBlockKind.ColorKey,
@@ -200,8 +200,14 @@ public class ReviewLegendModelTests
             LegendBlockKind.ColorKey,
             new[] { new LegendRow("未符合區劃", "紅色填滿") }));
 
-        Assert.True(
-            withSwatch.SlotRequest("legend", 2.5).MinWidthMm > withoutSwatch.SlotRequest("legend", 2.5).MinWidthMm);
+        // The 檢討表's six 圖式 are samples in their own right (table spec §4), so the column the
+        // slot asks for does not come and go with the rows' colours. The slot still has to match the
+        // drawing exactly — that is what TheSlotTheLayoutReservesIsTheDrawingsOwnSize pins down.
+        Assert.Equal(
+            withSwatch.SlotRequest("legend", 2.5).MinWidthMm,
+            withoutSwatch.SlotRequest("legend", 2.5).MinWidthMm,
+            9);
+        Assert.Equal(withSwatch.Draw(2.5).WidthMm, withSwatch.SlotRequest("legend", 2.5).MinWidthMm, 9);
     }
 
     [Fact]

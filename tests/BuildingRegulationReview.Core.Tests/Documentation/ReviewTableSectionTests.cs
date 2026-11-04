@@ -238,6 +238,42 @@ public class ReviewTableSectionTests
         Assert.Equal("斜線網", symbol.Name);
         Assert.Equal("對角交叉線", symbol.FillPatternName);
         Assert.Equal("圖式：斜線網", symbol.Text);
+
+        // The pattern the settings named is what the adapter resolves the sample from; the name on
+        // the paper is unchanged, so a project with its own hatch does not rename the 圖式 column.
+        Assert.Equal("對角交叉線", symbol.StyleKey);
+    }
+
+    /// <summary>
+    /// Table spec §8 Q-5 (decided 2026-11-04): the tool owns the styles and names them after the
+    /// symbol, so a symbol nobody gave a pattern to is still drawn with a sample — keyed by its own
+    /// name — instead of waiting for a settings file.
+    /// </summary>
+    [Fact]
+    public void ASymbolWithNoPatternIsKeyedByItsOwnName()
+    {
+        Assert.Equal("斜線網", ReviewTableSymbol.Named("斜線網").StyleKey);
+        Assert.Null(ReviewTableSymbol.None.StyleKey);
+
+        foreach (var definition in ReviewTableSections.All)
+            Assert.Equal(definition.Symbol.IsNone ? null : definition.Symbol.Name, definition.Symbol.StyleKey);
+    }
+
+    [Fact]
+    public void EverySectionWithASymbolAsksForTheSwatchColumn()
+    {
+        foreach (var definition in ReviewTableSections.All)
+        {
+            var section = new ReviewTableSection(definition.Kind, ReviewTableApplicability.Applicable());
+
+            // 「斜線網」 with nothing drawn beside it tells a reader nothing about which hatch on the
+            // plan the section is about; 「無圖式」 has nothing to draw (table spec §4).
+            Assert.Equal(!definition.Symbol.IsNone, section.HasSwatches);
+
+            var symbolLine = section.PrintedLines.Single(line => line.Text == definition.Symbol.Text);
+            Assert.Equal(!definition.Symbol.IsNone, symbolLine.HasSample);
+            Assert.Equal(definition.Symbol.StyleKey, symbolLine.FillPatternName);
+        }
     }
 
     /// <summary>

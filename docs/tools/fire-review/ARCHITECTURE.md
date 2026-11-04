@@ -70,12 +70,12 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `ReviewSummaryRow` | `ReviewSummaryRow.cs` | SPEC §12.1 的摘要列；非符合狀態一定要有理由，且拒收只寫「ok／符合」的不可追溯文字；過期標〔需更新〕、推定符號標在條文括號內 |
 | `ReviewSummary`、`ReviewSummarySection` | `ReviewSummary.cs` | SPEC §12.1 的區劃檢討摘要：由 `ReviewTable` 建出每個檢討項目的摘要列、總狀態、統計與圖紙註記（規則版本、檢討時間、過期、推定符號） |
 | `ReviewLegendModel`、`LegendBlock`、`LegendRow` | `ReviewLegendModel.cs` | SPEC §12.2 的一張表：永遠七節的 `Sections`（檢討表）＋三區 `LegendBlock`（構件防火時效對照、顏色說明、檢討紀錄）。`Draw` 把七節排在三區之前，依 `columns` 分欄排出逐行版面（雙欄的左欄＝`TwoColumnLeftSections`，一節不切兩欄，放不下整節往下一欄流）；`SlotRequest` 直接取它的尺寸餵給排版（P4-T3R 改寫，§6.2.22、§6.2.23） |
-| `ReviewTableSection`、`ReviewTableLine`、`ReviewTableClause`、`ReviewTableSymbol`、`ReviewTableApplicability`、`ReviewTableSectionSource` | `ReviewTableSection.cs` | SPEC §12.2 送審版面「防火區劃檢討表」的一節：節次、標題、法源、逐字條文、圖式樣本、結論行（沿用 `LegendRow`）、適用性、判定來源。`PrintedLines`（`ReviewTableLine`：是否標題、是否可截短、色塊）是這一節印什麼的**單一來源**，`Lines` 與 `ReviewLegendModel.Draw` 都讀它（P4-T3R，§6.2.21、§6.2.22）。**命名注意**：與 `Application.Reviews.ReviewTableSection`（檢討表的檢討項目區塊）同名，同時 import 兩個命名空間時要用 `using` 別名 |
+| `ReviewTableSection`、`ReviewTableLine`、`ReviewTableClause`、`ReviewTableSymbol`、`ReviewTableApplicability`、`ReviewTableSectionSource` | `ReviewTableSection.cs` | SPEC §12.2 送審版面「防火區劃檢討表」的一節：節次、標題、法源、逐字條文、圖式樣本（`StyleKey`＝樣式鍵，§6.2.24）、結論行（沿用 `LegendRow`）、適用性、判定來源。`PrintedLines`（`ReviewTableLine`：是否標題、是否可截短、色塊）是這一節印什麼的**單一來源**，`Lines` 與 `ReviewLegendModel.Draw` 都讀它（P4-T3R，§6.2.21、§6.2.22）。**命名注意**：與 `Application.Reviews.ReviewTableSection`（檢討表的檢討項目區塊）同名，同時 import 兩個命名空間時要用 `using` 別名 |
 | `ReviewTableVerdict` | `ReviewTableVerdict.cs` | 自動節（一、二）的結論行彙總（檢討表規格 §5.1）：`◎⟨發現⟩→⟨判定⟩` 一行，後面逐列列出未符合與待確認的摘要原文行。只加文字不判定，待確認不得印成 OK（P4-T3R，§6.2.22） |
 | `ReviewTableCaseFacts`、`ReviewTableApplicabilityRules` | `ReviewTableApplicabilityRules.cs` | 七節的適用性推導（檢討表規格 §3.3）：facts 只讀該次 run 自己存的 evidence，推不出來就「資料不足＋說出缺什麼」，不猜、不補預設值（P4-T3R，§6.2.22） |
 | `ReviewTableSectionKind`、`ReviewTableSectionDefinition`、`ReviewTableSections` | `ReviewTableSections.cs` | 七節的固定部分：標題、法源、**現行條文逐字原文**（2026-11-04 以 `taiwan-building-code` MCP 核對）、預設圖式、判定來源、條文本身要說的話（`Notes`）；`ManualVerdictText` 是人工節印的空格（P4-T3R，§6.2.21） |
 | `LegendTextMetrics` | `LegendTextMetrics.cs` | 一行字在紙上多寬（em）、超過寬度怎麼斷行（`Wrap`，不丟字、續行不縮排）、要截斷時截在哪（`Cap`，行尾 `…（詳見檢討表）`）。`EmWidth` 全域唯一一份（P4-T05，§6.2.12） |
-| `LegendDrawing`、`LegendLinePlacement` | `LegendDrawing.cs` | 圖例在紙上的逐行位置（公釐、以圖例自己的左下角為原點、Y 向上）與樣本矩形（顏色或 `FillPatternName`，§6.2.23）；`Content` 由畫出來的行回推 `LegendContent`，所以「要畫的」與「要比的」同一個來源（P4-T05） |
+| `LegendDrawing`、`LegendLinePlacement` | `LegendDrawing.cs` | 圖例在紙上的逐行位置（公釐、以圖例自己的左下角為原點、Y 向上）與樣本矩形（顏色或 `FillPatternName`＝圖式的樣式鍵，§6.2.23、§6.2.24）；`Content` 由畫出來的行回推 `LegendContent`，所以「要畫的」與「要比的」同一個來源（P4-T05） |
 | `ReviewLegend` | `ReviewLegend.cs` | 組出七節＋三區：第一、二節的結論由 `ReviewTableVerdict` 彙總摘要，第三～七節印條文與人工確認欄位，七節的適用性由 `ReviewTableApplicabilityRules` 推導；三區仍是檢討表的 Type 彙總、`ReviewMarkupPlan` 的紅色標示與區劃底色、規則版本／時間／執行狀態（P4-T03，P4-T3R 改寫） |
 | `LegendTemplateChoice`、`LegendHostKind`、`LegendTemplateOption`、`LegendHostAvailability` | `LegendTemplateChoice.cs` | 圖例要放在哪種視圖（圖例視圖／退用繪圖視圖）、要套哪個 View Template，以及每一種 fallback 的明確警告（P4-T03） |
 | `LegendContent` | `LegendContent.cs` | 一份檢討表「說了什麼」：印出的行（七節在前、三區在後）＋色塊，兩邊同樣正規化，供重跑比對。條文也是內容，所以手改過條文的圖例會被判為需更新（P4-T3R） |
@@ -87,7 +87,8 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `DocumentationNotes` | `DocumentationNotes.cs` | 還沒有 plan（因此還沒有 `Builder`）的階段怎麼說話：量紙張與讀回圖紙的註記與需人工處理項，交給 `Builder` 的 `carried`；另含訊息裡長名單的截短（`Abbreviate`）（P4-T04 review 修正） |
 | `RevitTitleBlockCatalog` | `Revit/Documentation/RevitTitleBlockCatalog.cs` | 列出圖框（「家族名 : 類型名」）、包 `SheetTitleBlockChoice.Decide`、`Pick`（排版前就要知道「由專案決定」會挑哪一個）／`Resolve`（交易內啟用並回報）、`OnSheet`（既有圖紙的圖框名＋數量）、從 `SHEET_WIDTH`／`SHEET_HEIGHT` 量紙張並交給 `WithMeasuredPaper`（P4-T04） |
 | `RevitSheetWriter`、`SheetReadback` | `Revit/Documentation/RevitSheetWriter.cs` | Revit 端唯一會動到圖紙與視埠的地方：`Read`（既有圖紙、`ExistingSheet`、人工位置三樣一起讀）、`ReusableSheet`（只有帶本工具標記的圖紙才會被沿用，`Inspect` 與 `Assemble` 都只拿它）、`Inspect`（只有 Revit 知道的不可放置／已在其他圖紙）、`Assemble`（`TransactionGroup` 下建立／更新圖紙與視埠，`dryRun` 整組 `RollBack`）（P4-T04） |
-| `RevitLegendWriter`、`LegendApplyResult` | `Revit/Documentation/RevitLegendWriter.cs` | Revit 端唯一會動到圖例視圖的地方：`Availability`／`Templates`／`Decide`（專案能用哪種視圖與哪些樣板）、`Read`（工作包自己的圖例現在說什麼、是否被放在別人的圖紙上）、`Apply`（**要求呼叫端已開好 Transaction**：複製圖例視圖或建繪圖視圖、套樣板、1:1、逐行畫文字與色塊、刪多餘的圖例），結果帶要放進圖紙 slot 的 `ElementId` 與工作包要記住的 UniqueId（P4-T05） |
+| `RevitLegendWriter`、`LegendApplyResult` | `Revit/Documentation/RevitLegendWriter.cs` | Revit 端唯一會動到圖例視圖的地方：`Availability`／`Templates`／`Decide`（專案能用哪種視圖與哪些樣板）、`Read`（工作包自己的圖例現在說什麼、是否被放在別人的圖紙上）、`Apply`（**要求呼叫端已開好 Transaction**：複製圖例視圖或建繪圖視圖、套樣板、1:1、逐行畫文字與色塊、刪多餘的圖例），結果帶要放進圖紙 slot 的 `ElementId` 與工作包要記住的 UniqueId（P4-T05）。圖式樣本與區劃色塊走兩條路、兩種簽章（`symbol`／`swatch`），讀回只算色塊（§6.2.24） |
+| `ReviewSymbolStyles`、`ReviewSymbolStyle`、`ReviewSymbolRecipe` | `Revit/Documentation/ReviewSymbolStyles.cs` | 「一個圖式長什麼樣」的唯一決定點：以 `ReviewTableSymbol.StyleKey` 取（或建立）穩定名稱的 `FilledRegionType`——網格類建填滿樣式、線框類設成無填滿並由邊界線寬／虛線線樣式表現、實心取專案的 Solid fill；找不到指定樣式時退回實心並留警告。**平面圖的區劃種類著色要向這裡取同一個型別**（P4-T3R，§6.2.24） |
 | `ReviewMarkupColors` | `../Reviews/ReviewMarkupColors.cs` | 檢討視圖唯一會自己上的顏色（未符合＝`#FF0000`）；Revit 標示器與圖例共用同一個值 |
 | `ReviewRunStateText` | `../Reviews/ReviewReadableText.cs` | 執行狀態的中文（執行中／已完成／已取消／執行失敗），SPEC §12.2 要印在圖上 |
 | `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴、圖例寬度上限（`LegendMaxWidthMm`，null＝由樣板側欄決定）、每列最多行數（`MaxRowLines`，0＝不限制）、檢討表欄數（`ReviewTableColumns`，1～2，預設 2＝雙欄，§6.2.23）；唯讀的 `LegendWidthLimitMm`、`LegendHeightLimitMm`（＝`Layout.ContentRegion.HeightMm`，分欄的流動上界） |
@@ -1195,11 +1196,57 @@ A1 樣板留給側欄 248.14 mm，1:1 繪製、刻意不調比例的圖例量回
 欄數影響（守門測試 `ReadingTheColumnsLeftToRightGivesExactlyTheSingleColumnTable`）。
 
 **圖式樣本不再寫死實心。** `ReviewTableLine`／`LegendLinePlacement` 新增 `FillPatternName`
-（來自 `ReviewTableSymbol.FillPatternName`），有顏色**或**有填滿樣式就畫樣本並佔用色塊欄
-（`ReviewTableLine.HasSample`）。Q-5 未定時全是 null＝交給 Adapter 退回實心並留警告，所以這一步
-對現況沒有可見變化，接的是通道：取 `FilledRegionType` 是第 4 步 Revit 端的事。
-**樣式名稱暫不納入 `LegendDrawing.Content`**：Content 是重跑時讀回來比較的東西，樣式要等 Adapter
-畫了才讀得回來，先放進去會讓每次重跑都把已經正確的圖例重寫一遍。
+（來自 `ReviewTableSymbol.StyleKey`），有顏色**或**有樣式鍵就畫樣本並佔用色塊欄
+（`ReviewTableLine.HasSample`）。第 3 步只接通道；真正取 `FilledRegionType` 是第 4 步（§6.2.24）。
+**樣式名稱不納入 `LegendDrawing.Content`**：Content 是重跑時讀回來比較的東西，理由見 §6.2.24。
+
+#### 6.2.24 Revit 端的圖式：本工具自有的樣式目錄（P4-T3R 第 4 步，2026-11-04）
+
+規格 §4 要求「圖例畫樣本、平面圖畫區劃，兩邊取同一個 `FilledRegionType`」。使用者定案（Q-5）：
+**由本工具建立固定名稱的型別**，六個圖式採**網格與邊界線混合**的表現。對照表見
+[`rules/compartment-review-table.md`](rules/compartment-review-table.md) §4.1。
+
+**單一來源是 `ReviewSymbolStyles`（新檔，Revit Adapter）。** 它是「一個圖式長什麼樣」的唯一決定點：
+`Resolve(styleKey, color, notes)` 回傳 `ReviewSymbolStyle`（型別 Id、幾圈框、邊界線樣式、內縮量）。
+平面圖的區劃種類著色**還沒實作**（平面圖目前只有紅色未符合標示），做的時候必須向這裡以同一個鍵取型別，
+不得另建一組——否則表上的樣本與圖上的網格會是兩種東西，那正是規格 §4 要防的事。
+
+**鍵用名稱而不是另一組識別字。** `ReviewTableSymbol.StyleKey`＝`FillPatternName ?? Name`：樣式由本工具
+擁有並以圖式名稱命名，所以預設鍵就是名稱（「斜線網」）；設定若以 `WithFillPattern` 指定專案既有的樣式，
+鍵改為該樣式名稱，由 `ReviewSymbolStyles` 以名稱在專案裡找。副作用是六個圖式**都**有樣本了
+（原本全是 null＝不畫），色塊欄因此永遠保留——`Draw` 的「無色塊欄」分支改由三區圖例以外的情形才走到。
+
+**線框類不是填滿樣式，而是「無填滿＋邊界」。** 單線框／雙線框／粗虛線的 `ForegroundPatternId` 設成
+`InvalidElementId`（先用 `IsValidForegroundPatternId` 問過），讀者看到的是邊界：線寬由
+`FilledRegionType.LineWeight` 給（細 1／粗 5）；粗虛線另外建一個「線」的子類別
+`BCR_防火檢討_粗虛線`（帶本工具建的虛線 `LinePatternElement`），以
+`FilledRegion.SetLineStyleId` 套在樣本上（先用 `IsValidLineStyleIdForFilledRegion` 問過）。
+雙線框畫**巢狀兩圈**（內圈以 `SheetRegion.Inflate(-0.5mm)` 內縮），因為 Revit 沒有「雙線」線型；
+內圈小於最短曲線長度時併入既有「色塊太小」的警告，不另立一條。
+
+**三段 fallback，每一段都說話。** 指定的樣式在專案裡找不到 → 實心＋警告並列出本工具自有的圖式名稱；
+專案沒有任何 `FilledRegionType` → 不畫樣本＋警告；專案不接受「無填滿」的型別 → 實心＋警告並說明
+「與平面圖的框線表示不一致」。沿用 `LegendTemplateChoice.Subject` 的 `DocumentationNotes.Manual`，
+不靜默換樣式（規格 §4）。
+
+**每次重跑都重寫型別屬性。** 型別、填滿樣式、線樣式都以穩定名稱查找，查不到才建；查到就把前景樣式、
+前景色、背景、遮罩、線寬整組重新寫入。手改過的型別因此回到表所說的樣子，改過 recipe 的圖式也不會
+留在舊樣子上（AGENT.md §3「自動建立的類型用穩定名稱，重跑時覆蓋不累積」）。型別本身**不**登記成
+受管理輸出：被刪掉會連帶影響別人在用的區域，受管理標記寫在**樣本元素**上（既有做法）。
+
+**樣本與色塊用不同的 managed 簽章。** 圖式樣本是 `BCRLG/1/symbol/<行>/<圈>`，區劃色塊是
+`BCRLG/1/swatch/<行>`。`ContentOf` 讀回色塊時**只算 swatch**（`IsColorSwatch`）：圖式沒有自己的顏色，
+而 `FilledRegionType` 永遠讀得出一個前景色，把樣本當色塊會讓 `LegendContent` 多出模型側沒有的項，
+每次重跑都比出「有變更」並重寫一份已經正確的圖例。這也是樣式名稱**不**納入 `Content` 的理由：
+樣式要等 Adapter 畫完才讀得回來，而型別屬性每趟都重新寫入，正確性不靠比較維持。
+
+**dryRun 仍然不留痕跡。** `ReviewSymbolStyles` 建立的型別、樣式、線樣式都在呼叫端的
+`TransactionGroup` 裡（`Apply` 不自己開交易，§6.2.7），dryRun 整組 rollback。
+
+**不能用單元測試驗。** 這一段全部碰 Revit API，只能實機或經 MCP 驗證；Application 側新增的守門測試
+是 `ReviewTableSectionTests`（`StyleKey`、六節有樣本第七節沒有）與 `LegendColumnLayoutTests`
+（樣式鍵到得了 `LegendLinePlacement`）。實機驗證列入
+[checklist](../../verification/checklist.md)。
 
 ### 6.3 待定
 

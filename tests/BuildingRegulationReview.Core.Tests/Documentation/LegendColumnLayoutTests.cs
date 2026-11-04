@@ -310,20 +310,37 @@ public class LegendColumnLayoutTests
         Assert.Null(sample.Color);
         Assert.True(sample.Swatch!.Value.RightMm <= sample.TextRegion.LeftMm + 1e-9);
 
-        // And it reserves the column, which a legend of nothing but text does not.
+        // A legend nobody handed a section to draws the same samples: the 圖式 are the definitions',
+        // not the run's, so the column is reserved either way.
         var plain = new ReviewLegendModel(null, null).Draw(TextHeightMm);
-        Assert.True(drawing.Lines[0].TextRegion.LeftMm > plain.Lines[0].TextRegion.LeftMm);
+        Assert.Equal(plain.Lines[0].TextRegion.LeftMm, drawing.Lines[0].TextRegion.LeftMm, 9);
     }
 
     [Fact]
-    public void ASymbolWithNeitherAColourNorAPatternIsDrawnWithNoSample()
+    public void EverySymbolButTheSeventhSectionsIsDrawnWithASample()
     {
         var drawing = new ReviewLegendModel(null, null).Draw(TextHeightMm);
 
-        // Every 圖式 is still printed by name; what is not drawn is a swatch standing for a pattern
-        // nobody has chosen yet (table spec §8 Q-5).
-        Assert.Contains(drawing.Lines, line => line.Text.StartsWith(ReviewTableSymbol.Label, StringComparison.Ordinal));
-        Assert.All(drawing.Lines, line => Assert.False(line.Swatch.HasValue));
-        Assert.All(drawing.Lines, line => Assert.Null(line.FillPatternName));
+        var symbols = drawing.Lines
+            .Where(line => line.Text.StartsWith(ReviewTableSymbol.Label, StringComparison.Ordinal))
+            .ToList();
+
+        Assert.Equal(ReviewTableSections.Count, symbols.Count);
+
+        // Six sections name a 圖式 and are drawn with a sample of it, keyed by the symbol's own name
+        // because the tool owns the styles (table spec §8 Q-5, decided 2026-11-04).
+        foreach (var definition in ReviewTableSections.All.Where(d => !d.Symbol.IsNone))
+        {
+            var sample = symbols.Single(line => line.Text == definition.Symbol.Text);
+            Assert.Equal(definition.Symbol.Name, sample.FillPatternName);
+            Assert.True(sample.Swatch.HasValue, definition.Symbol.Text);
+            Assert.Null(sample.Color);
+        }
+
+        // The seventh has no counterpart on the plan: 「無圖式」 is printed and nothing is drawn
+        // beside it, which is not the same as a sample nobody can read (table spec §4).
+        var none = symbols.Single(line => line.Text == ReviewTableSymbol.None.Text);
+        Assert.Null(none.FillPatternName);
+        Assert.False(none.Swatch.HasValue);
     }
 }

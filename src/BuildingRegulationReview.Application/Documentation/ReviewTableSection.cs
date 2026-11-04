@@ -159,10 +159,12 @@ public sealed class ReviewTableClause
 /// section, the red mark says which 區劃 failed.
 /// </para>
 /// <para>
-/// <see cref="FillPatternName"/> is the Revit fill pattern the legend sample and the plan's regions
-/// both have to be drawn with — otherwise the sample on the table and the hatch on the drawing are
-/// different patterns. It is left unset here because which patterns to use is still open (table spec
-/// §8 Q-5); unset means the adapter falls back to a solid fill and says so, the way
+/// <see cref="StyleKey"/> is what the legend sample and the plan's regions are both drawn from —
+/// otherwise the sample on the table and the hatch on the drawing are two different patterns. The
+/// styles are the tool's own, created in the project under a stable name derived from the symbol
+/// (table spec §8 Q-5, decided 2026-11-04), so the key is the symbol's name unless
+/// <see cref="FillPatternName"/> names a pattern already in the project to use instead. A key the
+/// adapter can resolve neither way falls back to a solid fill and says so, the way
 /// <see cref="LegendTemplateChoice"/> already handles a missing template.
 /// </para>
 /// </remarks>
@@ -178,11 +180,26 @@ public sealed class ReviewTableSymbol
     /// <summary>What the table calls the symbol — 「單線框」、「斜線網」. Empty when there is none.</summary>
     public string Name { get; }
 
-    /// <summary>The Revit fill pattern to draw it with; null leaves the choice to the adapter.</summary>
+    /// <summary>
+    /// A pattern already in the project to draw it with instead of the tool's own style; null — the
+    /// normal case — leaves <see cref="StyleKey"/> naming the tool's own style for this symbol.
+    /// </summary>
     public string? FillPatternName { get; }
 
     /// <summary>The colour the sample is drawn in; null draws it in the view's own colour.</summary>
     public ZoneColor? Color { get; }
+
+    /// <summary>
+    /// What the adapter resolves the sample's style from: the pattern the settings named, or else the
+    /// symbol's own name, because the tool owns the styles and names them after the symbol (§8 Q-5).
+    /// Null only for <see cref="None"/>, which has no counterpart on the plan to show.
+    /// </summary>
+    /// <remarks>
+    /// This is why every named symbol is drawn with a sample even though none of the seven carries a
+    /// colour of its own: a 「斜線網」 with nothing drawn beside it tells a reader nothing about which
+    /// hatch on the plan the section is about (<see cref="ReviewTableLine.HasSample"/>).
+    /// </remarks>
+    public string? StyleKey => IsNone ? null : (FillPatternName ?? Name);
 
     public bool IsNone => Name.Length == 0;
 
@@ -260,9 +277,10 @@ public sealed class ReviewTableLine
     public ZoneColor? Color { get; }
 
     /// <summary>
-    /// The Revit fill pattern the sample is drawn with — the 圖式 of
-    /// <see cref="ReviewTableSymbol.FillPatternName"/>. Null leaves the choice to the adapter, which
-    /// falls back to a solid fill and says so (table spec §4).
+    /// The style the sample is drawn with — <see cref="ReviewTableSymbol.StyleKey"/>: the tool's own
+    /// style for that symbol, or the pattern the settings named instead. Null on every line that is
+    /// not a 圖式; a key the adapter cannot resolve falls back to a solid fill and says so
+    /// (table spec §4).
     /// </summary>
     public string? FillPatternName { get; }
 
@@ -401,7 +419,7 @@ public sealed class ReviewTableSection
 
             foreach (var note in Notes) yield return ReviewTableLine.Statute(NotePrefix + note);
 
-            yield return ReviewTableLine.Statute(Symbol.Text, Symbol.Color, Symbol.FillPatternName);
+            yield return ReviewTableLine.Statute(Symbol.Text, Symbol.Color, Symbol.StyleKey);
 
             if (Applicability.IsApplicable)
             {

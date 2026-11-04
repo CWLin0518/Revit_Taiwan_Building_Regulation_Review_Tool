@@ -150,6 +150,15 @@ public sealed class RevitLegendWriter
     /// </summary>
     private const string SignaturePrefix = "BCRLG/1/";
 
+    /// <summary>The signature part of a 區劃 colour swatch — the only sample <see cref="ContentOf"/> reads a colour off.</summary>
+    private const string SwatchPart = "swatch";
+
+    /// <summary>The signature part of a section's 圖式 sample, which carries a style rather than a colour.</summary>
+    private const string SymbolPart = "symbol";
+
+    /// <summary>The signature part of a line of text.</summary>
+    private const string LinePart = "line";
+
     private readonly Document _document;
 
     public RevitLegendWriter(Document document) =>
@@ -604,12 +613,23 @@ public sealed class RevitLegendWriter
     /// package's.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// One note per line rather than one per block, because a swatch can only be aligned against a
     /// line that is placed on its own, and because the next run reads back exactly what this one
     /// wrote (<see cref="LegendContent"/>). A line with no text at all still has its swatch drawn:
     /// the row is a result, and <see cref="LegendContent"/> drops the blank line on both sides of the
     /// comparison while keeping the swatch, so a re-run still comes out 不變
     /// (ARCHITECTURE §6.2.6).
+    /// </para>
+    /// <para>
+    /// A line's sample is one of two things, and they are not interchangeable. A
+    /// <see cref="LegendLinePlacement.FillPatternName"/> is a section's 圖式 — drawn from
+    /// <see cref="ReviewSymbolStyles"/>, so the sample and the plan's own hatch are the same style
+    /// (table spec §4) — and is marked <c>symbol</c>. A bare <see cref="LegendLinePlacement.Color"/>
+    /// is a 區劃 colour swatch, marked <c>swatch</c>, and is the only one of the two
+    /// <see cref="ContentOf"/> reads back as a colour: a 圖式 carries no colour of its own, so
+    /// counting its region as a swatch would make every re-run report a change that is not one.
+    /// </para>
     /// </remarks>
     private void Draw(View view, LegendDrawing drawing, Guid packageId, DocumentationNotes notes)
     {
@@ -618,6 +638,7 @@ public sealed class RevitLegendWriter
         var key = Key(packageId);
         var textTypeId = TextNoteTypeId(drawing.TextHeightMm, notes);
         var swatchTypes = new Dictionary<string, ElementId>(StringComparer.Ordinal);
+        var symbolStyles = new ReviewSymbolStyles(_document);
         var tolerance = _document.Application.ShortCurveTolerance;
 
         var tooSmall = 0;
@@ -629,7 +650,38 @@ public sealed class RevitLegendWriter
         {
             var line = drawing.Lines[index];
 
-            if (line.Swatch.HasValue && line.Color.HasValue)
+            if (line.Swatch.HasValue && line.FillPatternName is not null)
+            {
+                var style = symbolStyles.Resolve(line.FillPatternName, line.Color, notes);
+
+                // Outermost ring first, each one inset from the last: that is what makes 雙線框 two
+                // frames rather than one. A ring that comes out under Revit's shortest curve is
+                // counted with the swatches that were too small to draw and reported with them.
+                for (var ring = 0; ring < style.Rings && !style.IsNone; ring++)
+                {
+                    var rect = line.Swatch.Value.Inflate(-ring * style.RingInsetMm);
+                    var loop = Rectangle(rect, tolerance);
+
+                    if (loop is null)
+                    {
+                        tooSmall++;
+                        continue;
+                    }
+
+                    try
+                    {
+                        var region = FilledRegion.Create(_document, style.TypeId, view.Id, new List<CurveLoop> { loop });
+                        if (style.LineStyleId != ElementId.InvalidElementId) region.SetLineStyleId(style.LineStyleId);
+                        ManagedElementMark.Write(region, key, Signature(SymbolPart, index, ring));
+                    }
+                    catch (RevitApplicationException exception)
+                    {
+                        swatchRefused++;
+                        firstRefusal ??= exception.Message;
+                    }
+                }
+            }
+            else if (line.Swatch.HasValue && line.Color.HasValue)
             {
                 var swatchTypeId = SwatchTypeId(line.Color.Value, swatchTypes, notes);
                 var loop = Rectangle(line.Swatch.Value, tolerance);
@@ -647,7 +699,7 @@ public sealed class RevitLegendWriter
                     try
                     {
                         var region = FilledRegion.Create(_document, swatchTypeId, view.Id, new List<CurveLoop> { loop });
-                        ManagedElementMark.Write(region, key, Signature("swatch", index));
+                        ManagedElementMark.Write(region, key, Signature(SwatchPart, index));
                     }
                     catch (RevitApplicationException exception)
                     {
@@ -667,7 +719,7 @@ public sealed class RevitLegendWriter
                 var note = TextNote.Create(_document, view.Id, Origin(line.TextRegion), line.Text, textTypeId);
                 note.HorizontalAlignment = HorizontalTextAlignment.Left;
                 note.VerticalAlignment = VerticalTextAlignment.Middle;
-                ManagedElementMark.Write(note, key, Signature("line", index));
+                ManagedElementMark.Write(note, key, Signature(LinePart, index));
             }
             catch (RevitApplicationException exception)
             {
@@ -788,6 +840,7 @@ public sealed class RevitLegendWriter
 
         var swatches = ours
             .OfType<FilledRegion>()
+            .Where(IsColorSwatch)
             .Select(region => new { Region = region, Box = region.get_BoundingBox(view) })
             .OrderByDescending(entry => entry.Box?.Max.Y ?? 0)
             .ThenBy(entry => entry.Box?.Min.X ?? 0)
@@ -929,6 +982,20 @@ public sealed class RevitLegendWriter
 
     private static string Signature(string part, int index) =>
         SignaturePrefix + part + "/" + index.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>One of a sample's nested rings, so the two frames of 雙線框 are told apart.</summary>
+    private static string Signature(string part, int index, int ring) =>
+        Signature(part, index) + "/" + ring.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Whether a region of ours is a 區劃 colour swatch rather than a section's 圖式 sample. Only the
+    /// swatches are content to compare: a 圖式 has no colour of its own, so reading its region's type
+    /// colour back would add a swatch the <see cref="ReviewLegendModel"/> side never lists and make
+    /// every re-run rewrite a legend that already says the right thing (<see cref="LegendContent"/>).
+    /// </summary>
+    private static bool IsColorSwatch(Element element) =>
+        ManagedElementMark.TryRead(element, out _, out var signature) &&
+        signature.StartsWith(SignaturePrefix + SwatchPart + "/", StringComparison.Ordinal);
 
     /// <summary>
     /// Whether the element carries this package's <see cref="ManagedOutputKind.Legend"/> mark. The
