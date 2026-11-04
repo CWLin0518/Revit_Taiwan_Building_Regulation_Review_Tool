@@ -250,6 +250,24 @@ Phase 4 目前產出的圖例是四個區塊（區劃面積摘要、構件類型
   不縮字、不截斷條文——條文被截斷的送審表是錯的。
 - 節與節之間、條文段落之間的間距沿用 `BlockGapFactor`。
 
+### 6.1 實作狀態（2026-11-04，P4-T3R 第 3 步）
+
+Application 層已完成，見 [`ARCHITECTURE.md`](../ARCHITECTURE.md) §6.2.23：
+
+- 欄數＝`DocumentationSettings.ReviewTableColumns`（1～2，預設 2）。雙欄左欄取
+  `ReviewLegendModel.TwoColumnLeftSections`（一、二節），右欄為其餘五節加三區圖例。
+- **`LegendWidthLimitMm` 是整張表的上限**，每欄分到扣掉留白、色塊欄與欄距之後的 1/N；把它當成
+  一欄的上限會讓雙欄表變成兩倍寬、溢出排版保留的紙。A1 預設側欄 248.1 mm 下雙欄 246.8 × 210 mm、
+  單欄 247.9 × 286 mm。
+- **一節永遠不被切成兩欄**：放不下時整節往下一欄流；最後一欄不受限制地收下剩下的全部，表因此可能
+  比紙高，由既有 `SheetLayoutIssueKind.DoesNotFit` 與 `Produce` 的整趟 rollback 回報。
+  流動的上界取 `Layout.ContentRegion.HeightMm`（任何排法都不可能超過的高度），所以只在確定擺不下時
+  才流，不會在其實放得下的圖紙上把條文推到下一欄。
+- 欄的順序就是閱讀順序，雙欄與單欄的 `LegendContent` 相同，重跑比較不受欄數影響。
+- **「條文段落縮排」沒做**，也不應該在現行比較機制下做：`LegendTextMetrics.Wrap` 刻意不縮排續行，
+  因為 `LegendContent.Of` 會把讀回來的每一行兩端去空白——縮排會造成「畫出去的」與「讀回來的」不同，
+  每次重跑都把已經正確的圖例重寫一遍。要縮排必須先改 `LegendContent` 的正規化方式，見 §8 Q-7。
+
 ---
 
 ## 7. 對現行程式的影響與退回範圍
@@ -265,7 +283,7 @@ Phase 4 共 41 個 commit 全在未合併的 `feature/fire-review-documentation-
 | P4-T03 | `ReviewLegend`（四區內容組裝） | **退回重做（已完成，2026-11-04）**。改成組出七節＋三區，新增 `ReviewTableVerdict`（§5.1 結論彙總）與 `ReviewTableApplicabilityRules`（§3.3 適用性） |
 | P4-T03 | `LegendTemplateChoice`（樣板 fallback）、`LegendUpdatePlan`（重跑更新）、`LegendContent`（逐行比較） | **保留**。都以「文字行」為單位，換內容不影響。`LegendContent.From` 只多納入七節的行與色塊（條文也是內容，手改過的要比出需更新） |
 | P4-T04 | `ManagedOutputKind.Sheet`、`SheetTitleBlockChoice`、`SheetAssemblyPlan`、`RevitSheetWriter`、圖框量測 | **保留**。圖紙組裝與內容無關 |
-| P4-T05 | `ReviewLegendModel.Draw`／`LegendDrawing`／`LegendLinePlacement` | **局部重做**。要加：圖式樣本（不只純色塊）、雙欄、條文段落縮排 |
+| P4-T05 | `ReviewLegendModel.Draw`／`LegendDrawing`／`LegendLinePlacement` | **局部重做（已完成，2026-11-04）**。雙欄已做（`ReviewTableColumns`、`Draw` 的 `columns`／`maxColumnHeightMm`）；圖式樣本已接通道（`LegendLinePlacement.FillPatternName`，實際取樣式是下一步 Revit 端）；**條文段落縮排不做**，理由見 §6.1 與 §8 Q-7 |
 | P4-T05 | `RevitLegendWriter` | **局部擴充**。目前只取實心填滿樣式，要能取指定的網格樣式 |
 | P4-T05 | use case、過期防護、面板項目、`fire_review_document_*` MCP 工具、排版預覽、設定 UI | **保留**。介面不變，只是內容換了；MCP 輸出要多帶 `Source`（§5.2） |
 
@@ -303,5 +321,12 @@ P4-T04 完全不動；P4-T05 的過期防護、MCP、面板、預覽、設定 UI
   否則第七節只能印標題與人工確認欄位。
 - **Q-5**：圖式的填滿樣式要用 Revit 內建樣式名稱，還是由本工具建立固定名稱的 `FilledRegionType`
   （重跑覆寫、不累積）？後者與既有「自動建立的類型用穩定名稱」一致，傾向後者。
-- **Q-6**：初稿的欄寬是 Excel 字元寬（62／58／60），換成圖紙公釐值需要知道目標紙張與圖框。
-  預設沿用既有 `LegendWidthLimitMm`（取樣板側欄），請確認是否要另給檢討表專用的欄寬設定。
+- **Q-6（已先用預設實作，仍請確認）**：初稿的欄寬是 Excel 字元寬（62／58／60），換成圖紙公釐值需要
+  知道目標紙張與圖框。目前沿用既有 `LegendWidthLimitMm`（取樣板側欄）當**整張表**的上限，兩欄各分
+  一半：A1 預設下一欄約 44 字元，比初稿的 62／58 窄（只是多斷幾行，沒有截斷任何字）。要貼近初稿的
+  欄寬就得給檢討表專用的欄寬設定，或把圖例放到更寬的位置。另外雙欄的左右欄目前等寬，初稿是 62／58
+  不等寬，請確認要不要做不等寬。
+- **Q-7（本次新增）**：初稿的條文段落有縮排。目前**不做**，因為 `LegendTextMetrics.Wrap` 刻意不縮排
+  續行——`LegendContent.Of` 會把從模型讀回來的每一行兩端去空白，縮排會讓「畫出去的」與「讀回來的」
+  不同，每次重跑都把已經正確的圖例重寫一遍（見 §6.1）。要縮排必須先決定 `LegendContent` 的正規化
+  怎麼改（例如比較前對兩邊都做同一種去縮排），請確認縮排是否為送審必要。

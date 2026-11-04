@@ -70,6 +70,22 @@ public sealed class DocumentationSettings
     /// </summary>
     public const int MaxRowLineLimit = 20;
 
+    /// <summary>
+    /// How many columns the 防火區劃檢討表 is printed in by default: two — the shape of the submitted
+    /// form itself (<c>rules/compartment-review-table.md</c> §6, 工作表「防火區劃檢討表(原圖雙欄)」),
+    /// with 一、二節 down the left column and 三～七節 down the right.
+    /// </summary>
+    public const int DefaultReviewTableColumns = 2;
+
+    /// <summary>單欄依序 — the draft's other worksheet, 一到七節 stacked in one column.</summary>
+    public const int MinReviewTableColumns = 1;
+
+    /// <summary>
+    /// The most columns the table may be split into. Two, because two is what the submitted form
+    /// has: a third column is not a 版面 choice, it is a different document.
+    /// </summary>
+    public const int MaxReviewTableColumns = 2;
+
     public DocumentationSettings(
         SheetLayoutTemplate? layout = null,
         double textHeightMm = DefaultTextHeightMm,
@@ -79,7 +95,8 @@ public sealed class DocumentationSettings
         bool includeSingleLineDiagram = true,
         string? sheetNumberPrefix = null,
         double? legendMaxWidthMm = null,
-        int maxRowLines = DefaultMaxRowLines)
+        int maxRowLines = DefaultMaxRowLines,
+        int reviewTableColumns = DefaultReviewTableColumns)
     {
         if (textHeightMm < MinTextHeightMm || textHeightMm > MaxTextHeightMm || double.IsNaN(textHeightMm))
             throw new ArgumentOutOfRangeException(
@@ -103,6 +120,10 @@ public sealed class DocumentationSettings
             throw new ArgumentOutOfRangeException(
                 nameof(maxRowLines),
                 $"A row prints 1 to {MaxRowLineLimit} lines; 0 prints every line it has.");
+        if (reviewTableColumns < MinReviewTableColumns || reviewTableColumns > MaxReviewTableColumns)
+            throw new ArgumentOutOfRangeException(
+                nameof(reviewTableColumns),
+                $"檢討表印成 {MinReviewTableColumns} 到 {MaxReviewTableColumns} 欄（table spec §6）。");
 
         Layout = layout ?? SheetLayoutTemplate.Default;
         TextHeightMm = textHeightMm;
@@ -113,6 +134,7 @@ public sealed class DocumentationSettings
         SheetNumberPrefix = prefix ?? DefaultSheetNumberPrefix;
         LegendMaxWidthMm = legendMaxWidthMm;
         MaxRowLines = maxRowLines;
+        ReviewTableColumns = reviewTableColumns;
     }
 
     /// <summary>The defaults: A1 landscape, 2.5 mm text, areas to two decimals, 單線圖 included.</summary>
@@ -164,6 +186,35 @@ public sealed class DocumentationSettings
     public int MaxRowLines { get; }
 
     /// <summary>
+    /// How many columns the 防火區劃檢討表 is printed in — two (the default) puts 一、二節 in the left
+    /// column and 三～七節 in the right, one stacks 一到七節 in order (table spec §6).
+    /// </summary>
+    /// <remarks>
+    /// A setting rather than two code paths, which is the whole point of putting it here: the draft
+    /// the format came from has both worksheets, and a reviewer who wants the other one should be
+    /// changing a number rather than getting a different program.
+    /// </remarks>
+    public int ReviewTableColumns { get; }
+
+    /// <summary>
+    /// The tallest one column of the table can ever be on this paper: the content region's own
+    /// height. A column taller than this cannot be placed whatever the arrangement turns out to be,
+    /// so it is what <see cref="ReviewLegendModel.Draw(double, double?, int, int, double?)"/> flows a
+    /// column into the next one at (table spec §6「一欄放不下時往下一欄流」).
+    /// </summary>
+    /// <remarks>
+    /// Deliberately an upper bound rather than the room the legend will actually get. The real figure
+    /// is only known once <see cref="SheetLayout.Arrange"/> has placed the plan and everything else,
+    /// and the legend has to be drawn before that to ask for its slot at all. Flowing at a bound that
+    /// is certainly too generous means the table never reflows for a column that would have fitted;
+    /// a column that then does not fit its slot is reported by
+    /// <see cref="SheetLayoutIssueKind.DoesNotFit"/> and the whole run is rolled back, which is what
+    /// 「兩欄都放不下時…整趟不留」 asks for. Flowing at a guessed, tighter figure would move 條文 into
+    /// the next column on sheets where it was never necessary.
+    /// </remarks>
+    public double LegendHeightLimitMm => Math.Max(0, Layout.ContentRegion.HeightMm);
+
+    /// <summary>
     /// The width the legend is actually laid out to: <see cref="LegendMaxWidthMm"/> when one was
     /// given, otherwise the column <see cref="Layout"/> leaves for everything that is not the plan.
     /// </summary>
@@ -181,43 +232,47 @@ public sealed class DocumentationSettings
     public DocumentationSettings WithLayout(SheetLayoutTemplate layout) => new DocumentationSettings(
         layout ?? throw new ArgumentNullException(nameof(layout)),
         TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram,
-        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines);
+        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines, ReviewTableColumns);
 
     public DocumentationSettings WithTextHeight(double textHeightMm) => new DocumentationSettings(
         Layout, textHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram,
-        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines);
+        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines, ReviewTableColumns);
 
     public DocumentationSettings WithAreaDecimals(int areaDecimals) => new DocumentationSettings(
         Layout, TextHeightMm, areaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram,
-        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines);
+        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines, ReviewTableColumns);
 
     public DocumentationSettings WithTitleBlock(string? titleBlockTypeName) => new DocumentationSettings(
         Layout, TextHeightMm, AreaDecimals, titleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram,
-        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines);
+        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines, ReviewTableColumns);
 
     public DocumentationSettings WithLegendTemplate(string? legendTemplateName) => new DocumentationSettings(
         Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, legendTemplateName, IncludeSingleLineDiagram,
-        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines);
+        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines, ReviewTableColumns);
 
     public DocumentationSettings WithSingleLineDiagram(bool include) => new DocumentationSettings(
         Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, include,
-        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines);
+        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines, ReviewTableColumns);
 
     public DocumentationSettings WithSheetNumberPrefix(string? sheetNumberPrefix) => new DocumentationSettings(
         Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram,
-        sheetNumberPrefix, LegendMaxWidthMm, MaxRowLines);
+        sheetNumberPrefix, LegendMaxWidthMm, MaxRowLines, ReviewTableColumns);
 
     public DocumentationSettings WithLegendMaxWidth(double? legendMaxWidthMm) => new DocumentationSettings(
         Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram,
-        SheetNumberPrefix, legendMaxWidthMm, MaxRowLines);
+        SheetNumberPrefix, legendMaxWidthMm, MaxRowLines, ReviewTableColumns);
 
     public DocumentationSettings WithMaxRowLines(int maxRowLines) => new DocumentationSettings(
         Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram,
-        SheetNumberPrefix, LegendMaxWidthMm, maxRowLines);
+        SheetNumberPrefix, LegendMaxWidthMm, maxRowLines, ReviewTableColumns);
+
+    public DocumentationSettings WithReviewTableColumns(int reviewTableColumns) => new DocumentationSettings(
+        Layout, TextHeightMm, AreaDecimals, TitleBlockTypeName, LegendTemplateName, IncludeSingleLineDiagram,
+        SheetNumberPrefix, LegendMaxWidthMm, MaxRowLines, reviewTableColumns);
 
     public override string ToString() => string.Format(
         CultureInfo.InvariantCulture,
-        "{0}；文字 {1:0.##} mm；面積 {2} 位小數；單線圖{3}；圖號前綴 {4}；圖框 {5}；圖例寬 {6}；每列 {7}",
+        "{0}；文字 {1:0.##} mm；面積 {2} 位小數；單線圖{3}；圖號前綴 {4}；圖框 {5}；圖例寬 {6}；每列 {7}；檢討表 {8}",
         Layout,
         TextHeightMm,
         AreaDecimals,
@@ -227,7 +282,8 @@ public sealed class DocumentationSettings
         LegendMaxWidthMm is double width
             ? width.ToString("0.##", CultureInfo.InvariantCulture) + " mm"
             : "依圖框樣板（" + LegendWidthLimitMm.ToString("0.##", CultureInfo.InvariantCulture) + " mm）",
-        MaxRowLines == 0 ? "不限行數" : MaxRowLines.ToString(CultureInfo.InvariantCulture) + " 行");
+        MaxRowLines == 0 ? "不限行數" : MaxRowLines.ToString(CultureInfo.InvariantCulture) + " 行",
+        ReviewTableColumns == 1 ? "單欄依序" : "雙欄");
 
     private static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value!.Trim();
 }

@@ -222,8 +222,9 @@ public sealed class ReviewTableSymbol
 }
 
 /// <summary>
-/// One printed line of a section, with the two things the paper has to know about it: whether it is
-/// the section's heading, and whether it may be shortened when the sheet is short of room.
+/// One printed line of a section, with what the paper has to know about it: whether it is the
+/// section's heading, whether it may be shortened when the sheet is short of room, and the sample —
+/// a colour, a fill pattern, or both — that ties the line to the hatch on the plan.
 /// </summary>
 /// <remarks>
 /// Only a conclusion may be capped. The statute, the remarks about it and the applicability are
@@ -233,12 +234,18 @@ public sealed class ReviewTableSymbol
 /// </remarks>
 public sealed class ReviewTableLine
 {
-    private ReviewTableLine(string text, bool isHeading, bool mayBeShortened, ZoneColor? color)
+    private ReviewTableLine(
+        string text,
+        bool isHeading,
+        bool mayBeShortened,
+        ZoneColor? color,
+        string? fillPatternName = null)
     {
         Text = text;
         IsHeading = isHeading;
         MayBeShortened = mayBeShortened;
         Color = color;
+        FillPatternName = fillPatternName;
     }
 
     public string Text { get; }
@@ -249,14 +256,28 @@ public sealed class ReviewTableLine
     /// <summary>Whether a width-constrained sheet may print only the first lines of this.</summary>
     public bool MayBeShortened { get; }
 
-    /// <summary>The colour the line's swatch is drawn in, or null when it has none.</summary>
+    /// <summary>The colour the line's sample is drawn in, or null to leave the colour to the view.</summary>
     public ZoneColor? Color { get; }
+
+    /// <summary>
+    /// The Revit fill pattern the sample is drawn with — the 圖式 of
+    /// <see cref="ReviewTableSymbol.FillPatternName"/>. Null leaves the choice to the adapter, which
+    /// falls back to a solid fill and says so (table spec §4).
+    /// </summary>
+    public string? FillPatternName { get; }
+
+    /// <summary>
+    /// True when this line is drawn with a sample beside it, so the legend reserves its colour
+    /// column. A named pattern needs one as much as a colour does: 「斜線網」 with nothing drawn
+    /// beside it tells a reader nothing about which hatch on the plan belongs to this section.
+    /// </summary>
+    public bool HasSample => Color.HasValue || FillPatternName is not null;
 
     internal static ReviewTableLine Heading(string text) => new ReviewTableLine(text, true, false, null);
 
     /// <summary>A line of statute, a remark, a symbol sample or an applicability — never shortened.</summary>
-    internal static ReviewTableLine Statute(string text, ZoneColor? color = null) =>
-        new ReviewTableLine(text, false, false, color);
+    internal static ReviewTableLine Statute(string text, ZoneColor? color = null, string? fillPatternName = null) =>
+        new ReviewTableLine(text, false, false, color, fillPatternName);
 
     internal static ReviewTableLine Conclusion(string text, ZoneColor? color = null) =>
         new ReviewTableLine(text, false, true, color);
@@ -277,7 +298,7 @@ public sealed class ReviewTableLine
 /// </para>
 /// <para>
 /// The conclusion is a list of <see cref="LegendRow"/> rather than a type of its own so that one
-/// kind of line travels the whole way to the paper: <see cref="ReviewLegendModel.Draw(double, double?, int)"/>
+/// kind of line travels the whole way to the paper: <see cref="ReviewLegendModel.Draw(double, double?, int, int, double?)"/>
 /// lays rows out, <see cref="LegendContent"/> compares rows, and a row already carries the status
 /// and the result ID a reader traces a 未符合 back by.
 /// </para>
@@ -360,7 +381,7 @@ public sealed class ReviewTableSection
     /// <remarks>
     /// <para>
     /// This is the one place that decides what a section prints. <see cref="Lines"/> reads it, and so
-    /// does the layout (<see cref="ReviewLegendModel.Draw(double, double?, int)"/>): a second list
+    /// does the layout (<see cref="ReviewLegendModel.Draw(double, double?, int, int, double?)"/>): a second list
     /// kept beside it would be the drawing and the content disagreeing about the same section.
     /// </para>
     /// <para>
@@ -380,7 +401,7 @@ public sealed class ReviewTableSection
 
             foreach (var note in Notes) yield return ReviewTableLine.Statute(NotePrefix + note);
 
-            yield return ReviewTableLine.Statute(Symbol.Text, Symbol.Color);
+            yield return ReviewTableLine.Statute(Symbol.Text, Symbol.Color, Symbol.FillPatternName);
 
             if (Applicability.IsApplicable)
             {
@@ -396,7 +417,7 @@ public sealed class ReviewTableSection
     public IEnumerable<string> Lines => PrintedLines.Select(line => line.Text);
 
     /// <summary>True when something this section prints needs the legend's colour column.</summary>
-    public bool HasSwatches => PrintedLines.Any(line => line.Color.HasValue);
+    public bool HasSwatches => PrintedLines.Any(line => line.HasSample);
 
     /// <summary>
     /// What a section says when this run produced nothing for it. The statute is still printed, so

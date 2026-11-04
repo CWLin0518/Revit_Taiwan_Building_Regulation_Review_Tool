@@ -69,13 +69,13 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `SheetLayout` | `SheetLayout.cs` | `Arrange`（排版）、`WithSlotMovedTo`（預覽拖曳）、`WithReportedIssues`（Revit 才知道的問題）、`CanBePlaced` |
 | `ReviewSummaryRow` | `ReviewSummaryRow.cs` | SPEC §12.1 的摘要列；非符合狀態一定要有理由，且拒收只寫「ok／符合」的不可追溯文字；過期標〔需更新〕、推定符號標在條文括號內 |
 | `ReviewSummary`、`ReviewSummarySection` | `ReviewSummary.cs` | SPEC §12.1 的區劃檢討摘要：由 `ReviewTable` 建出每個檢討項目的摘要列、總狀態、統計與圖紙註記（規則版本、檢討時間、過期、推定符號） |
-| `ReviewLegendModel`、`LegendBlock`、`LegendRow` | `ReviewLegendModel.cs` | SPEC §12.2 的一張表：永遠七節的 `Sections`（檢討表）＋三區 `LegendBlock`（構件防火時效對照、顏色說明、檢討紀錄）。`Draw` 把七節排在三區之前，排出逐行版面；`SlotRequest` 直接取它的尺寸餵給排版（P4-T3R 改寫，§6.2.22） |
+| `ReviewLegendModel`、`LegendBlock`、`LegendRow` | `ReviewLegendModel.cs` | SPEC §12.2 的一張表：永遠七節的 `Sections`（檢討表）＋三區 `LegendBlock`（構件防火時效對照、顏色說明、檢討紀錄）。`Draw` 把七節排在三區之前，依 `columns` 分欄排出逐行版面（雙欄的左欄＝`TwoColumnLeftSections`，一節不切兩欄，放不下整節往下一欄流）；`SlotRequest` 直接取它的尺寸餵給排版（P4-T3R 改寫，§6.2.22、§6.2.23） |
 | `ReviewTableSection`、`ReviewTableLine`、`ReviewTableClause`、`ReviewTableSymbol`、`ReviewTableApplicability`、`ReviewTableSectionSource` | `ReviewTableSection.cs` | SPEC §12.2 送審版面「防火區劃檢討表」的一節：節次、標題、法源、逐字條文、圖式樣本、結論行（沿用 `LegendRow`）、適用性、判定來源。`PrintedLines`（`ReviewTableLine`：是否標題、是否可截短、色塊）是這一節印什麼的**單一來源**，`Lines` 與 `ReviewLegendModel.Draw` 都讀它（P4-T3R，§6.2.21、§6.2.22）。**命名注意**：與 `Application.Reviews.ReviewTableSection`（檢討表的檢討項目區塊）同名，同時 import 兩個命名空間時要用 `using` 別名 |
 | `ReviewTableVerdict` | `ReviewTableVerdict.cs` | 自動節（一、二）的結論行彙總（檢討表規格 §5.1）：`◎⟨發現⟩→⟨判定⟩` 一行，後面逐列列出未符合與待確認的摘要原文行。只加文字不判定，待確認不得印成 OK（P4-T3R，§6.2.22） |
 | `ReviewTableCaseFacts`、`ReviewTableApplicabilityRules` | `ReviewTableApplicabilityRules.cs` | 七節的適用性推導（檢討表規格 §3.3）：facts 只讀該次 run 自己存的 evidence，推不出來就「資料不足＋說出缺什麼」，不猜、不補預設值（P4-T3R，§6.2.22） |
 | `ReviewTableSectionKind`、`ReviewTableSectionDefinition`、`ReviewTableSections` | `ReviewTableSections.cs` | 七節的固定部分：標題、法源、**現行條文逐字原文**（2026-11-04 以 `taiwan-building-code` MCP 核對）、預設圖式、判定來源、條文本身要說的話（`Notes`）；`ManualVerdictText` 是人工節印的空格（P4-T3R，§6.2.21） |
 | `LegendTextMetrics` | `LegendTextMetrics.cs` | 一行字在紙上多寬（em）、超過寬度怎麼斷行（`Wrap`，不丟字、續行不縮排）、要截斷時截在哪（`Cap`，行尾 `…（詳見檢討表）`）。`EmWidth` 全域唯一一份（P4-T05，§6.2.12） |
-| `LegendDrawing`、`LegendLinePlacement` | `LegendDrawing.cs` | 圖例在紙上的逐行位置（公釐、以圖例自己的左下角為原點、Y 向上）與色塊矩形；`Content` 由畫出來的行回推 `LegendContent`，所以「要畫的」與「要比的」同一個來源（P4-T05） |
+| `LegendDrawing`、`LegendLinePlacement` | `LegendDrawing.cs` | 圖例在紙上的逐行位置（公釐、以圖例自己的左下角為原點、Y 向上）與樣本矩形（顏色或 `FillPatternName`，§6.2.23）；`Content` 由畫出來的行回推 `LegendContent`，所以「要畫的」與「要比的」同一個來源（P4-T05） |
 | `ReviewLegend` | `ReviewLegend.cs` | 組出七節＋三區：第一、二節的結論由 `ReviewTableVerdict` 彙總摘要，第三～七節印條文與人工確認欄位，七節的適用性由 `ReviewTableApplicabilityRules` 推導；三區仍是檢討表的 Type 彙總、`ReviewMarkupPlan` 的紅色標示與區劃底色、規則版本／時間／執行狀態（P4-T03，P4-T3R 改寫） |
 | `LegendTemplateChoice`、`LegendHostKind`、`LegendTemplateOption`、`LegendHostAvailability` | `LegendTemplateChoice.cs` | 圖例要放在哪種視圖（圖例視圖／退用繪圖視圖）、要套哪個 View Template，以及每一種 fallback 的明確警告（P4-T03） |
 | `LegendContent` | `LegendContent.cs` | 一份檢討表「說了什麼」：印出的行（七節在前、三區在後）＋色塊，兩邊同樣正規化，供重跑比對。條文也是內容，所以手改過條文的圖例會被判為需更新（P4-T3R） |
@@ -90,7 +90,7 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `RevitLegendWriter`、`LegendApplyResult` | `Revit/Documentation/RevitLegendWriter.cs` | Revit 端唯一會動到圖例視圖的地方：`Availability`／`Templates`／`Decide`（專案能用哪種視圖與哪些樣板）、`Read`（工作包自己的圖例現在說什麼、是否被放在別人的圖紙上）、`Apply`（**要求呼叫端已開好 Transaction**：複製圖例視圖或建繪圖視圖、套樣板、1:1、逐行畫文字與色塊、刪多餘的圖例），結果帶要放進圖紙 slot 的 `ElementId` 與工作包要記住的 UniqueId（P4-T05） |
 | `ReviewMarkupColors` | `../Reviews/ReviewMarkupColors.cs` | 檢討視圖唯一會自己上的顏色（未符合＝`#FF0000`）；Revit 標示器與圖例共用同一個值 |
 | `ReviewRunStateText` | `../Reviews/ReviewReadableText.cs` | 執行狀態的中文（執行中／已完成／已取消／執行失敗），SPEC §12.2 要印在圖上 |
-| `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴、圖例寬度上限（`LegendMaxWidthMm`，null＝由樣板側欄決定）、每列最多行數（`MaxRowLines`，0＝不限制） |
+| `DocumentationSettings` | `DocumentationSettings.cs` | 樣板設定：版面、文字高度、面積精度、圖框與圖例樣板名稱、是否放單線圖、圖號前綴、圖例寬度上限（`LegendMaxWidthMm`，null＝由樣板側欄決定）、每列最多行數（`MaxRowLines`，0＝不限制）、檢討表欄數（`ReviewTableColumns`，1～2，預設 2＝雙欄，§6.2.23）；唯讀的 `LegendWidthLimitMm`、`LegendHeightLimitMm`（＝`Layout.ContentRegion.HeightMm`，分欄的流動上界） |
 | `DocumentationChoices` | `DocumentationChoices.cs` | 專案給那兩個「從專案裡挑」的設定什麼可挑：圖框類型清單、可套用到圖例的視圖樣板清單（`ForHost`）、`LegendHostAvailability`。主視圖種類問 `LegendTemplateChoice`，面板下拉與 `fire_review_document_check` 的 `choices` 同一份（P4-T05，§6.2.13） |
 | `DocumentationEligibility` | `DocumentationEligibility.cs` | SPEC §12.4 的過期防護：沒有已完成紀錄＝連預覽都不行、過期＝只能預覽、現行＝可以出圖；拒絕的理由用摘要自己的字（P4-T05） |
 | `ReviewSheetSlots` | `ReviewSheetSlots.cs` | 圖紙的三個 slot key（`plan`、`legend`、`diagram`）。會被寫進視埠的位置記錄，所以逐字固定（P4-T05） |
@@ -1157,6 +1157,49 @@ A1 樣板留給側欄 248.14 mm，1:1 繪製、刻意不調比例的圖例量回
 後者是檢討表按檢討項目分的區塊。同一個檔案 import 兩個命名空間時編譯器會報 CS0104，要用
 `using ReviewTableSection = ...Documentation.ReviewTableSection;` 指定。`ReviewLegend.cs` 不需要
 （同命名空間優先），`ReviewTableApplicabilityTests.cs` 需要。後續第 5 步接 MCP／面板時會再遇到。
+
+#### 6.2.23 檢討表的欄：雙欄是設定，一節不切兩欄（P4-T3R 第 3 步，2026-11-04）
+
+初稿 Excel 有兩個工作表（`原圖雙欄`、`單欄依序`），兩種都要支援（規格 §6）。
+
+**欄數是設定，不是兩段程式。** `DocumentationSettings.ReviewTableColumns`（1～2，預設 2）。
+`Draw`／`SlotRequest` 多兩個參數 `columns`（原始多載預設 `SingleColumn`＝維持原本的單欄堆疊）
+與 `maxColumnHeightMm`；吃 `DocumentationSettings` 的多載才是生產路徑，它把設定的欄數與
+`LegendHeightLimitMm` 一起傳進去。雙欄的左欄是 `ReviewLegendModel.TwoColumnLeftSections`
+（一、二節，依初稿；守門測試另外釘住「它必須是七節的前綴」，否則會印出亂序的表），
+右欄是其餘五節加三區圖例。
+
+**欄寬上限是「整張表」的上限，不是一欄的上限。** 沿用 `LegendWidthLimitMm`（Q-6 預設取樣板側欄），
+每欄分到 `(上限 − 兩側留白 − 色塊欄×N − 欄距×(N−1)) / N`。把它當成一欄的上限，雙欄表會變成兩倍寬、
+超出排版保留的紙——那正是 `LegendDrawing` 存在要防的溢出。A1 預設側欄 248.1 mm 下：
+雙欄 246.8 × 210 mm、單欄 247.9 × 286 mm（單欄的欄較寬、斷行較少，所以行數反而少）。
+色塊欄**每一欄都保留**（只要整張表有任何樣本），斷行時算的寬度才等於畫出來的寬度。
+欄距 `ColumnGapFactor = BlockGapFactor × 2`：節距只要讓兩行不讀成一段，欄距要讓左欄行尾與
+右欄行首不讀成一句。
+
+**整表高度取最高的那一欄**，兩欄共用同一條上緣（否則讀起來像第一張表底下又掛了第二張）。
+
+**一節永遠不被切成兩欄。** `maxColumnHeightMm` 放不下時，**整節**往下一欄流（`Distribute`）；
+最後一欄不受限制地收下剩下的全部，表因此可能比紙高——那由既有
+`SheetLayoutIssueKind.DoesNotFit` 與 `FireReviewDocumentModel.Produce` 的整趟 rollback 回報，
+**不縮字、不截斷條文**（規格 §6）。半句條文留在上一欄欄底是送審表錯在表面上的寫法。
+每欄至少收一節，否則上限比單節還小時會留下空欄。
+
+**`maxColumnHeightMm` 預設取 `Layout.ContentRegion.HeightMm`，是刻意取寬鬆的上界**：真正分到多少
+高度要等 `SheetLayout.Arrange` 擺完平面圖才知道，而圖例得先畫出來才有尺寸去要位置。取「任何排法
+都不可能超過」的上界，等於只在確定擺不下時才流，不會在其實放得下的圖紙上把條文推到下一欄；
+真的放不下仍然報得出來。
+
+**欄的順序就是閱讀順序。** units 依序消耗，所以「左欄從上到下、再右欄從上到下」等於單欄表的順序。
+`LegendContent`（不認識欄）因此仍然描述得出畫了什麼，雙欄與單欄的 `Content` 相同，重跑比較不受
+欄數影響（守門測試 `ReadingTheColumnsLeftToRightGivesExactlyTheSingleColumnTable`）。
+
+**圖式樣本不再寫死實心。** `ReviewTableLine`／`LegendLinePlacement` 新增 `FillPatternName`
+（來自 `ReviewTableSymbol.FillPatternName`），有顏色**或**有填滿樣式就畫樣本並佔用色塊欄
+（`ReviewTableLine.HasSample`）。Q-5 未定時全是 null＝交給 Adapter 退回實心並留警告，所以這一步
+對現況沒有可見變化，接的是通道：取 `FilledRegionType` 是第 4 步 Revit 端的事。
+**樣式名稱暫不納入 `LegendDrawing.Content`**：Content 是重跑時讀回來比較的東西，樣式要等 Adapter
+畫了才讀得回來，先放進去會讓每次重跑都把已經正確的圖例重寫一遍。
 
 ### 6.3 待定
 

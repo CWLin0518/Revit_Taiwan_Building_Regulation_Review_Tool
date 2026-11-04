@@ -170,8 +170,43 @@ public sealed class ReviewLegendModel
     private const double PaddingFactor = 1.2;
     private const double BlockGapFactor = 1.6;
 
+    /// <summary>
+    /// The space between two columns, as a multiple of the text height: the same gap that separates
+    /// one section from the next, doubled because this one is sideways (table spec §6「間距沿用
+    /// BlockGapFactor」). A vertical gap only has to stop two lines reading as one paragraph; a
+    /// horizontal one has to stop the end of a left-hand line and the start of a right-hand line
+    /// reading as one sentence.
+    /// </summary>
+    private const double ColumnGapFactor = BlockGapFactor * 2;
+
     /// <summary>The colour swatch's side, as a multiple of the text height.</summary>
     private const double SwatchFactor = 2.2;
+
+    /// <summary>單欄依序 — the whole table stacked in one column (table spec §6).</summary>
+    public const int SingleColumn = 1;
+
+    /// <summary>
+    /// 雙欄 — the submitted form's own shape: 一、二節 in the left column, 三～七節 and the legend
+    /// blocks in the right (table spec §6).
+    /// </summary>
+    public const int TwoColumns = 2;
+
+    /// <summary>
+    /// Which sections the left-hand column of the 雙欄 layout takes (table spec §6, 工作表
+    /// 「防火區劃檢討表(原圖雙欄)」). Everything after them — 三～七節 and the three legend blocks —
+    /// goes in the right-hand column.
+    /// </summary>
+    /// <remarks>
+    /// Named rather than written as 「the first two」 because it is a decision about this form, not an
+    /// arithmetic fact: the split comes from the draft the format was taken from, and a reader
+    /// comparing the printed sheet against that draft is comparing against this list.
+    /// </remarks>
+    public static readonly IReadOnlyList<ReviewTableSectionKind> TwoColumnLeftSections =
+        new ReadOnlyCollection<ReviewTableSectionKind>(new[]
+        {
+            ReviewTableSectionKind.CompartmentArea,
+            ReviewTableSectionKind.VerticalShaft
+        });
 
     /// <summary>A legend of blocks alone, with the seven sections left to say they were not produced.</summary>
     public ReviewLegendModel(IEnumerable<LegendBlock>? blocks)
@@ -234,16 +269,20 @@ public sealed class ReviewLegendModel
     /// <param name="key">The slot's stable key, so a later run updates this legend's viewport.</param>
     /// <param name="textHeightMm">The printed text height — <c>DocumentationSettings.TextHeightMm</c>.</param>
     /// <param name="isOptional">Whether the sheet is still worth issuing without it.</param>
-    /// <param name="maxWidthMm">The widest the legend may be; see <see cref="Draw(double, double?, int)"/>.</param>
-    /// <param name="maxRowLines">How many lines one row may print; see <see cref="Draw(double, double?, int)"/>.</param>
+    /// <param name="maxWidthMm">The widest the legend may be; see <see cref="Draw(double, double?, int, int, double?)"/>.</param>
+    /// <param name="maxRowLines">How many lines one row may print; see <see cref="Draw(double, double?, int, int, double?)"/>.</param>
+    /// <param name="columns">How many columns the table is printed in; see <see cref="Draw(double, double?, int, int, double?)"/>.</param>
+    /// <param name="maxColumnHeightMm">Where a column flows into the next; see <see cref="Draw(double, double?, int, int, double?)"/>.</param>
     public SheetSlotRequest SlotRequest(
         string key,
         double textHeightMm,
         bool isOptional = false,
         double? maxWidthMm = null,
-        int maxRowLines = 0)
+        int maxRowLines = 0,
+        int columns = SingleColumn,
+        double? maxColumnHeightMm = null)
     {
-        var drawing = Draw(textHeightMm, maxWidthMm, maxRowLines);
+        var drawing = Draw(textHeightMm, maxWidthMm, maxRowLines, columns, maxColumnHeightMm);
         return new SheetSlotRequest(key, SheetSlotKind.Legend, LegendLabel, drawing.WidthMm, drawing.HeightMm, isOptional);
     }
 
@@ -256,7 +295,14 @@ public sealed class ReviewLegendModel
     {
         if (settings is null) throw new ArgumentNullException(nameof(settings));
 
-        return SlotRequest(key, settings.TextHeightMm, isOptional, settings.LegendWidthLimitMm, settings.MaxRowLines);
+        return SlotRequest(
+            key,
+            settings.TextHeightMm,
+            isOptional,
+            settings.LegendWidthLimitMm,
+            settings.MaxRowLines,
+            settings.ReviewTableColumns,
+            settings.LegendHeightLimitMm);
     }
 
     /// <summary>
@@ -267,7 +313,12 @@ public sealed class ReviewLegendModel
     {
         if (settings is null) throw new ArgumentNullException(nameof(settings));
 
-        return Draw(settings.TextHeightMm, settings.LegendWidthLimitMm, settings.MaxRowLines);
+        return Draw(
+            settings.TextHeightMm,
+            settings.LegendWidthLimitMm,
+            settings.MaxRowLines,
+            settings.ReviewTableColumns,
+            settings.LegendHeightLimitMm);
     }
 
     /// <summary>
@@ -277,17 +328,37 @@ public sealed class ReviewLegendModel
     /// </summary>
     /// <param name="textHeightMm">The printed text height — <c>DocumentationSettings.TextHeightMm</c>.</param>
     /// <param name="maxWidthMm">
-    /// The widest the whole legend may be on the paper, padding and swatch column included —
-    /// <c>DocumentationSettings.LegendWidthLimitMm</c>. Lines wider than what is left for text are
-    /// broken onto as many lines as they need (<see cref="LegendTextMetrics.Wrap"/>), so the legend
-    /// grows taller instead of wider. Null means no limit, which is what a caller that only wants to
-    /// read the lines gets.
+    /// The widest the whole legend may be on the paper, padding, swatch columns and the gap between
+    /// columns included — <c>DocumentationSettings.LegendWidthLimitMm</c>. Lines wider than what is
+    /// left for text are broken onto as many lines as they need
+    /// (<see cref="LegendTextMetrics.Wrap"/>), so the legend grows taller instead of wider. Null
+    /// means no limit, which is what a caller that only wants to read the lines gets.
+    /// <para>
+    /// It is the limit on the <em>whole</em> table, not on one column: a two-column table drawn to
+    /// one column's width would be twice the paper the layout reserved for it, which is exactly the
+    /// overflow <see cref="LegendDrawing"/> exists to prevent. So each column gets its share of what
+    /// is left once the padding, the swatch columns and the column gap have had theirs.
+    /// </para>
     /// </param>
     /// <param name="maxRowLines">
     /// How many lines one row may print, with the rest replaced by
     /// <see cref="LegendTextMetrics.Continuation"/> — <c>DocumentationSettings.MaxRowLines</c>. Zero,
     /// the default, prints every line: nothing is left off a drawing unless the user asked for a
     /// short one. A block's title and an empty block's notice are never capped.
+    /// </param>
+    /// <param name="columns">
+    /// How many columns the table is printed in — <c>DocumentationSettings.ReviewTableColumns</c>.
+    /// <see cref="TwoColumns"/> puts <see cref="TwoColumnLeftSections"/> in the left column and
+    /// everything after them in the right, which is the submitted form's own shape (table spec §6);
+    /// <see cref="SingleColumn"/>, the default here, stacks the whole table in one column.
+    /// </param>
+    /// <param name="maxColumnHeightMm">
+    /// How tall one column may be before the rest of its sections flow into the next one —
+    /// <c>DocumentationSettings.LegendHeightLimitMm</c>. Null, the default, flows nothing: the
+    /// columns are exactly the preferred split. A section is never split between two columns, and
+    /// the last column takes whatever is left however tall that makes it: a table that does not fit
+    /// is reported by <see cref="SheetLayoutIssueKind.DoesNotFit"/> and the run rolled back, never
+    /// shortened (「兩欄都放不下時…整趟不留，不縮字、不截斷條文」, table spec §6).
     /// </param>
     /// <remarks>
     /// A line here is one <em>printed</em> line, so a row whose text carries an embedded newline
@@ -303,7 +374,12 @@ public sealed class ReviewLegendModel
     /// a legend that already said the right thing.
     /// </para>
     /// </remarks>
-    public LegendDrawing Draw(double textHeightMm, double? maxWidthMm = null, int maxRowLines = 0)
+    public LegendDrawing Draw(
+        double textHeightMm,
+        double? maxWidthMm = null,
+        int maxRowLines = 0,
+        int columns = SingleColumn,
+        double? maxColumnHeightMm = null)
     {
         if (textHeightMm <= 0 || double.IsNaN(textHeightMm) || double.IsInfinity(textHeightMm))
             throw new ArgumentOutOfRangeException(nameof(textHeightMm), "A text height must be a positive, finite number.");
@@ -311,29 +387,45 @@ public sealed class ReviewLegendModel
             throw new ArgumentOutOfRangeException(nameof(maxWidthMm), "A width limit must be a positive, finite number; leave it out for none.");
         if (maxRowLines < 0)
             throw new ArgumentOutOfRangeException(nameof(maxRowLines), "A row prints at least one line; zero means no limit.");
+        if (columns < SingleColumn || columns > TwoColumns)
+            throw new ArgumentOutOfRangeException(
+                nameof(columns),
+                $"檢討表印成 {SingleColumn} 到 {TwoColumns} 欄（table spec §6）。");
+        if (maxColumnHeightMm is double heightLimit &&
+            (heightLimit <= 0 || double.IsNaN(heightLimit) || double.IsInfinity(heightLimit)))
+            throw new ArgumentOutOfRangeException(
+                nameof(maxColumnHeightMm),
+                "A column height limit must be a positive, finite number; leave it out for none.");
 
         var padding = textHeightMm * PaddingFactor;
         var lineHeight = textHeightMm * LineHeightFactor;
         var swatchWidth = textHeightMm * SwatchFactor;
+        var blockGap = textHeightMm * BlockGapFactor;
+        var columnGap = textHeightMm * ColumnGapFactor;
 
-        // The column is only reserved when something in the legend has a colour: a legend of nothing
-        // but text starts its lines at the padding, not at an empty gutter. A section's symbol sample
-        // is drawn in the same column (table spec §4), so a coloured symbol reserves it too.
+        // The column is only reserved when something in the legend has a sample: a legend of nothing
+        // but text starts its lines at the padding, not at an empty gutter. A section's 圖式 sample is
+        // drawn in the same column (table spec §4), so a symbol with a colour or a fill pattern
+        // reserves it too. Reserved in every column rather than only in the ones that turn out to
+        // need it, so the width each column is wrapped to is the width it is then drawn at.
         var swatchColumn = Blocks.Any(block => block.HasSwatches) || Sections.Any(section => section.HasSwatches)
             ? swatchWidth + padding
             : 0;
 
-        // What is left for text once the padding and the swatch column have had their share. A limit
-        // that leaves nothing at all is held to LegendTextMetrics.MinLineEms, so the legend comes out
-        // wider than asked for and says so through its slot rather than printing one glyph a line.
-        // The floor has to be applied here rather than left to LegendTextMetrics.Limit: that reads
-        // "nothing at all" as "no limit", which would turn a narrow sheet into an unwrapped legend —
-        // the one thing a width limit exists to prevent. Zero still means no limit, so a caller that
-        // gave no width keeps passing zero through.
+        // What is left for one column's text once the padding, the swatch columns and the gaps
+        // between the columns have had their share. A limit that leaves nothing at all is held to
+        // LegendTextMetrics.MinLineEms, so the legend comes out wider than asked for and says so
+        // through its slot rather than printing one glyph a line. The floor has to be applied here
+        // rather than left to LegendTextMetrics.Limit: that reads "nothing at all" as "no limit",
+        // which would turn a narrow sheet into an unwrapped legend — the one thing a width limit
+        // exists to prevent. Zero still means no limit, so a caller that gave no width keeps passing
+        // zero through.
         var maxEms = maxWidthMm.HasValue
             ? Math.Max(
                 LegendTextMetrics.MinLineEms,
-                (maxWidthMm.Value - (padding * 2) - swatchColumn) / textHeightMm)
+                (maxWidthMm.Value - (padding * 2) - ((columns - 1) * columnGap) - (swatchColumn * columns))
+                / columns
+                / textHeightMm)
             : 0;
 
         // Laid out once, then measured and placed from the same list, so the size and the geometry
@@ -344,53 +436,167 @@ public sealed class ReviewLegendModel
             .Concat(Blocks.Select(block => Lay(block, maxEms, maxRowLines)))
             .ToList();
 
-        var widest = units
-            .SelectMany(lines => lines)
-            .Select(line => LegendTextMetrics.EmWidth(line.Text))
-            .DefaultIfEmpty(0)
-            .Max();
+        // Wrapped to a column's width, so the columns are decided from the lines that will be
+        // printed rather than from the unwrapped ones: a section is as tall as it prints.
+        var laidColumns = Distribute(
+            units,
+            columns,
+            Sections.TakeWhile(section => TwoColumnLeftSections.Contains(section.Kind)).Count(),
+            maxColumnHeightMm is double columnLimit ? columnLimit - (padding * 2) : (double?)null,
+            lineHeight,
+            blockGap);
 
-        var lineCount = units.Sum(lines => lines.Count);
-        var gaps = (units.Count - 1) * textHeightMm * BlockGapFactor;
+        var columnTextWidths = laidColumns
+            .Select(column => column
+                .SelectMany(lines => lines)
+                .Select(line => LegendTextMetrics.EmWidth(line.Text))
+                .DefaultIfEmpty(0)
+                .Max() * textHeightMm)
+            .ToList();
 
-        var textWidth = widest * textHeightMm;
-        var width = (padding * 2) + swatchColumn + textWidth;
-        var height = (padding * 2) + (lineCount * lineHeight) + gaps;
+        var columnHeights = laidColumns
+            .Select(column => (column.Sum(lines => lines.Count) * lineHeight) + ((column.Count - 1) * blockGap))
+            .ToList();
 
-        var textLeft = padding + swatchColumn;
+        var width = (padding * 2)
+                    + columnTextWidths.Sum()
+                    + (swatchColumn * laidColumns.Count)
+                    + ((laidColumns.Count - 1) * columnGap);
 
-        // Y points up (SheetRegion), so the first line is laid out from the top down and every
-        // placement is measured from the legend's own bottom-left corner.
-        var top = height - padding;
+        // As tall as its tallest column: the columns stand side by side, so the shorter one leaves
+        // paper under it rather than making the legend any shorter.
+        var height = (padding * 2) + columnHeights.DefaultIfEmpty(0).Max();
+
         var placed = new List<LegendLinePlacement>();
+        var columnLeft = padding;
 
-        for (var index = 0; index < units.Count; index++)
+        for (var column = 0; column < laidColumns.Count; column++)
         {
-            foreach (var line in units[index])
+            var textLeft = columnLeft + swatchColumn;
+            var textWidth = columnTextWidths[column];
+
+            // Y points up (SheetRegion), so every column starts at the same top edge and is laid out
+            // downwards, and every placement is measured from the legend's own bottom-left corner.
+            var top = height - padding;
+            var contents = laidColumns[column];
+
+            for (var index = 0; index < contents.Count; index++)
             {
-                var bottom = top - lineHeight;
+                foreach (var line in contents[index])
+                {
+                    var bottom = top - lineHeight;
 
-                // A bar as tall as the text, not a square of side SwatchFactor × text height: that
-                // factor is the width the column reserves, and a square that wide (2.2×) would stand
-                // taller than the line it belongs to (1.6×) and cover the rows above and below it.
-                var swatch = line.Color.HasValue
-                    ? new SheetRegion(padding, bottom + ((lineHeight - textHeightMm) / 2), swatchWidth, textHeightMm)
-                    : (SheetRegion?)null;
+                    // A bar as tall as the text, not a square of side SwatchFactor × text height:
+                    // that factor is the width the column reserves, and a square that wide (2.2×)
+                    // would stand taller than the line it belongs to (1.6×) and cover the rows above
+                    // and below it.
+                    var swatch = line.Color.HasValue || line.FillPattern is not null
+                        ? new SheetRegion(columnLeft, bottom + ((lineHeight - textHeightMm) / 2), swatchWidth, textHeightMm)
+                        : (SheetRegion?)null;
 
-                placed.Add(new LegendLinePlacement(
-                    line.Text,
-                    line.IsTitle,
-                    new SheetRegion(textLeft, bottom, textWidth, lineHeight),
-                    swatch,
-                    line.Color));
+                    placed.Add(new LegendLinePlacement(
+                        line.Text,
+                        line.IsTitle,
+                        new SheetRegion(textLeft, bottom, textWidth, lineHeight),
+                        swatch,
+                        line.Color,
+                        line.FillPattern));
 
-                top = bottom;
+                    top = bottom;
+                }
+
+                if (index < contents.Count - 1) top -= blockGap;
             }
 
-            if (index < units.Count - 1) top -= textHeightMm * BlockGapFactor;
+            columnLeft = textLeft + textWidth + columnGap;
         }
 
         return new LegendDrawing(width, height, textHeightMm, placed);
+    }
+
+    /// <summary>
+    /// Which column each section and block goes in: the preferred split of table spec §6, with
+    /// whatever no longer fits a column flowing into the next one.
+    /// </summary>
+    /// <param name="units">The sections and blocks, already wrapped, in the order they are read.</param>
+    /// <param name="columns">How many columns to fill.</param>
+    /// <param name="firstColumnUnits">
+    /// How many of the leading units the first column takes when everything fits —
+    /// <see cref="TwoColumnLeftSections"/>.
+    /// </param>
+    /// <param name="maxColumnLinesHeightMm">
+    /// How tall a column's lines and gaps may be, the legend's own padding already taken off; null
+    /// flows nothing.
+    /// </param>
+    /// <remarks>
+    /// <para>
+    /// A unit is never split: 「一欄放不下時往下一欄流」 moves a whole section, because half a 條文 at
+    /// the foot of one column and the rest at the head of the next is the 送審 table being wrong on
+    /// its face. For the same reason the last column takes everything that is left however tall that
+    /// makes it — the legend then reports its own size through its slot and
+    /// <c>FireReviewDocumentModel</c> rolls the whole run back, which is what 「兩欄都放不下時…整趟
+    /// 不留」 asks for; shortening a column to fit is the one answer the spec rules out.
+    /// </para>
+    /// <para>
+    /// Units are consumed in order, so reading the columns left to right and each column top to
+    /// bottom gives the same sequence as the single-column table. That is what lets
+    /// <see cref="LegendContent.From"/> — which knows nothing about columns — still describe what was
+    /// drawn, in any column count.
+    /// </para>
+    /// </remarks>
+    private static List<List<List<LaidLine>>> Distribute(
+        List<List<LaidLine>> units,
+        int columns,
+        int firstColumnUnits,
+        double? maxColumnLinesHeightMm,
+        double lineHeight,
+        double blockGap)
+    {
+        if (columns <= SingleColumn) return new List<List<List<LaidLine>>> { units };
+
+        var quota = new int[columns];
+        quota[0] = Math.Min(Math.Max(0, firstColumnUnits), units.Count);
+        quota[columns - 1] += units.Count - quota[0];
+
+        var laid = new List<List<List<LaidLine>>>();
+        var next = 0;
+
+        for (var column = 0; column < columns; column++)
+        {
+            var contents = new List<List<LaidLine>>();
+            var used = 0d;
+
+            // The last column is not held to its quota: whatever the columns before it could not
+            // take belongs to it.
+            var end = column == columns - 1 ? units.Count : Math.Min(units.Count, next + quota[column]);
+
+            while (next < end)
+            {
+                var unit = units[next];
+                var needed = (unit.Count * lineHeight) + (contents.Count > 0 ? blockGap : 0);
+
+                // Always at least one unit a column, or a limit shorter than a single section would
+                // leave an empty column and flow the whole table into the next one.
+                if (contents.Count > 0 &&
+                    column < columns - 1 &&
+                    maxColumnLinesHeightMm is double limit &&
+                    used + needed > limit)
+                {
+                    break;
+                }
+
+                contents.Add(unit);
+                used += needed;
+                next++;
+            }
+
+            laid.Add(contents);
+        }
+
+        // A column nothing landed in is dropped rather than drawn as an empty gutter with a gap
+        // beside it; it can only happen when there is less table than there are columns.
+        laid.RemoveAll(column => column.Count == 0);
+        return laid;
     }
 
     /// <summary>
@@ -409,17 +615,17 @@ public sealed class ReviewLegendModel
     /// marker, not three lines of each paragraph.
     /// </para>
     /// </remarks>
-    private static List<(string Text, bool IsTitle, ZoneColor? Color)> Lay(LegendBlock block, double maxEms, int maxRowLines)
+    private static List<LaidLine> Lay(LegendBlock block, double maxEms, int maxRowLines)
     {
-        var lines = new List<(string Text, bool IsTitle, ZoneColor? Color)>();
+        var lines = new List<LaidLine>();
 
         // A title and an empty block's notice are wrapped but never capped: they are what names the
         // block, and a block that could not say what it is would read as a block nobody looked at.
-        foreach (var piece in Wrap(block.Title, maxEms)) lines.Add((piece, true, null));
+        foreach (var piece in Wrap(block.Title, maxEms)) lines.Add(new LaidLine(piece, true, null, null));
 
         if (block.IsEmpty)
         {
-            foreach (var piece in Wrap(block.EmptyText, maxEms)) lines.Add((piece, false, null));
+            foreach (var piece in Wrap(block.EmptyText, maxEms)) lines.Add(new LaidLine(piece, false, null, null));
             return lines;
         }
 
@@ -429,7 +635,7 @@ public sealed class ReviewLegendModel
             if (printed.Count == 0) printed = new[] { string.Empty };
 
             for (var index = 0; index < printed.Count; index++)
-                lines.Add((printed[index], false, index == 0 ? row.Color : null));
+                lines.Add(new LaidLine(printed[index], false, index == 0 ? row.Color : null, null));
         }
 
         return lines;
@@ -448,17 +654,19 @@ public sealed class ReviewLegendModel
     /// whose reason is cut off is the untraceable verdict spec §18 item 5 forbids.
     /// </para>
     /// <para>
-    /// The symbol's colour goes on the symbol's own line, so the sample sits in the same column as
-    /// the legend's swatches and a reader matches the hatch on the plan against the line that names
-    /// it. The pattern itself is the adapter's to draw (table spec §4); here it is one coloured bar.
+    /// The symbol's colour and its fill pattern go on the symbol's own line, so the sample sits in
+    /// the same column as the legend's swatches and a reader matches the hatch on the plan against
+    /// the line that names it. Drawing the pattern is the adapter's (table spec §4); what travels
+    /// from here is which pattern it is — <see cref="LegendLinePlacement.FillPatternName"/> — so the
+    /// sample on the table and the hatch on the plan cannot be two different patterns.
     /// </para>
     /// </remarks>
-    private static List<(string Text, bool IsTitle, ZoneColor? Color)> Lay(
+    private static List<LaidLine> Lay(
         ReviewTableSection section,
         double maxEms,
         int maxRowLines)
     {
-        var lines = new List<(string Text, bool IsTitle, ZoneColor? Color)>();
+        var lines = new List<LaidLine>();
 
         foreach (var line in section.PrintedLines)
         {
@@ -467,11 +675,40 @@ public sealed class ReviewLegendModel
                 : Wrap(line.Text, maxEms);
             if (printed.Count == 0) printed = new[] { string.Empty };
 
+            // The sample goes on the first of the line's own printed lines, for the same reason a
+            // row's swatch does: one 圖式, one sample, however far the text had to wrap.
             for (var index = 0; index < printed.Count; index++)
-                lines.Add((printed[index], line.IsHeading, index == 0 ? line.Color : null));
+            {
+                lines.Add(new LaidLine(
+                    printed[index],
+                    line.IsHeading,
+                    index == 0 ? line.Color : null,
+                    index == 0 ? line.FillPatternName : null));
+            }
         }
 
         return lines;
+    }
+
+    /// <summary>
+    /// One printed line on its way to the paper: what it says, whether it is a heading, and the
+    /// sample drawn beside it. Not <see cref="LegendLinePlacement"/> yet — where it goes is only
+    /// known once the columns are decided (<see cref="Distribute"/>).
+    /// </summary>
+    private readonly struct LaidLine
+    {
+        public LaidLine(string text, bool isTitle, ZoneColor? color, string? fillPattern)
+        {
+            Text = text;
+            IsTitle = isTitle;
+            Color = color;
+            FillPattern = fillPattern;
+        }
+
+        public string Text { get; }
+        public bool IsTitle { get; }
+        public ZoneColor? Color { get; }
+        public string? FillPattern { get; }
     }
 
     /// <summary>

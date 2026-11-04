@@ -273,6 +273,43 @@ public class DocumentationSettingsTests
     }
 
     [Fact]
+    public void TheReviewTableIsPrintedInTwoColumnsUntilSomebodyAsksForOne()
+    {
+        // The submitted form's own shape (table spec §6, 工作表「防火區劃檢討表(原圖雙欄)」).
+        var settings = DocumentationSettings.Default;
+
+        Assert.Equal(2, settings.ReviewTableColumns);
+        Assert.Contains("雙欄", settings.ToString());
+
+        var single = settings.WithReviewTableColumns(1);
+        Assert.Equal(1, single.ReviewTableColumns);
+        Assert.Contains("單欄依序", single.ToString());
+    }
+
+    [Fact]
+    public void AColumnCountTheFormDoesNotHaveIsRefused()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => DocumentationSettings.Default.WithReviewTableColumns(0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => DocumentationSettings.Default.WithReviewTableColumns(3));
+    }
+
+    [Fact]
+    public void AColumnIsHeldToWhatThePaperCouldEverFitRatherThanToAGuess()
+    {
+        var settings = DocumentationSettings.Default;
+
+        // Where a column flows into the next (table spec §6). The content region's own height: the
+        // room the legend will actually get is only known once the plan has been placed, and the
+        // legend has to be drawn before that to ask for its slot at all — so the bound is one no
+        // arrangement could beat, and a column that then does not fit is reported, not shortened.
+        Assert.Equal(settings.Layout.ContentRegion.HeightMm, settings.LegendHeightLimitMm, 6);
+        Assert.True(settings.LegendHeightLimitMm > 0);
+
+        var shorter = settings.WithLayout(settings.Layout.WithPaper(420, 297));
+        Assert.True(shorter.LegendHeightLimitMm < settings.LegendHeightLimitMm);
+    }
+
+    [Fact]
     public void ChangingOneOfTheTwoNewSettingsKeepsEveryOtherOne()
     {
         var settings = DocumentationSettings.Default
@@ -283,10 +320,12 @@ public class DocumentationSettingsTests
             .WithTitleBlock("A1 公制")
             .WithLegendTemplate("圖例樣板")
             .WithAreaDecimals(1)
-            .WithSingleLineDiagram(false);
+            .WithSingleLineDiagram(false)
+            .WithReviewTableColumns(1);
 
         Assert.Equal(180, settings.LegendMaxWidthMm);
         Assert.Equal(4, settings.MaxRowLines);
+        Assert.Equal(1, settings.ReviewTableColumns);
         Assert.Equal("A-FR", settings.SheetNumberPrefix);
         Assert.Equal(3, settings.TextHeightMm);
         Assert.Equal("A1 公制", settings.TitleBlockTypeName);
@@ -322,6 +361,13 @@ public class DocumentationSettingsTests
         settings.WithMaxRowLines(DocumentationSettings.MaxRowLineLimit);
         Assert.Throws<ArgumentOutOfRangeException>(
             () => settings.WithMaxRowLines(DocumentationSettings.MaxRowLineLimit + 1));
+
+        settings.WithReviewTableColumns(DocumentationSettings.MinReviewTableColumns);
+        settings.WithReviewTableColumns(DocumentationSettings.MaxReviewTableColumns);
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => settings.WithReviewTableColumns(DocumentationSettings.MinReviewTableColumns - 1));
+        Assert.Throws<ArgumentOutOfRangeException>(
+            () => settings.WithReviewTableColumns(DocumentationSettings.MaxReviewTableColumns + 1));
 
         settings.WithAreaDecimals(DocumentationSettings.MinAreaDecimals);
         settings.WithAreaDecimals(ReviewValueText.MaxFixedDecimals);

@@ -18,13 +18,20 @@ namespace BuildingRegulationReview.Application.Documentation;
 /// </remarks>
 public sealed class LegendLinePlacement
 {
-    internal LegendLinePlacement(string text, bool isTitle, SheetRegion textRegion, SheetRegion? swatch, ZoneColor? color)
+    internal LegendLinePlacement(
+        string text,
+        bool isTitle,
+        SheetRegion textRegion,
+        SheetRegion? swatch,
+        ZoneColor? color,
+        string? fillPatternName = null)
     {
         Text = text;
         IsTitle = isTitle;
         TextRegion = textRegion;
         Swatch = swatch;
         Color = color;
+        FillPatternName = fillPatternName;
     }
 
     /// <summary>The text as it is printed — a block's title, a row's <see cref="LegendRow.Text"/>, or an empty block's notice.</summary>
@@ -44,11 +51,39 @@ public sealed class LegendLinePlacement
     /// </summary>
     public SheetRegion TextRegion { get; }
 
-    /// <summary>The colour swatch's rectangle, in the same coordinates; null when the line has no colour.</summary>
+    /// <summary>
+    /// The sample's rectangle, in the same coordinates; null when the line has nothing to show
+    /// beside it — neither a colour nor a fill pattern.
+    /// </summary>
     public SheetRegion? Swatch { get; }
 
-    /// <summary>The colour to fill <see cref="Swatch"/> with; null exactly when <see cref="Swatch"/> is null.</summary>
+    /// <summary>
+    /// The colour to fill <see cref="Swatch"/> with; null means the sample is drawn in the view's own
+    /// colour, which is what a 圖式 with a pattern but no colour of its own asks for. Null therefore
+    /// no longer implies that <see cref="Swatch"/> is null — a sample is drawn whenever there is
+    /// either a colour or a <see cref="FillPatternName"/>.
+    /// </summary>
     public ZoneColor? Color { get; }
+
+    /// <summary>
+    /// The Revit fill pattern to draw <see cref="Swatch"/> with — a section's 圖式 sample (table
+    /// spec §4). Null everywhere else, and null for a 圖式 whose pattern the settings did not name,
+    /// which leaves the adapter to fall back to a solid fill and say so
+    /// (<see cref="LegendTemplateChoice"/>).
+    /// </summary>
+    /// <remarks>
+    /// Carried here rather than resolved here: the Application layer has no fill patterns to look up,
+    /// and which patterns the table uses is still open (table spec §8 Q-5). What this adds is the
+    /// channel — the sample stops being 「a solid bar」 by construction, so the adapter can draw the
+    /// hatch the plan draws without the two sides inventing it separately.
+    /// <para>
+    /// It is deliberately not part of <see cref="LegendDrawing.Content"/> yet. Content is what a
+    /// re-run reads back out of the model and compares; the pattern is only read back once the
+    /// adapter draws it (P4-T3R step 4), and a field in the comparison that nothing can report would
+    /// make every re-run rewrite a legend that already said the right thing.
+    /// </para>
+    /// </remarks>
+    public string? FillPatternName { get; }
 
     public override string ToString() => string.Format(
         CultureInfo.InvariantCulture,
