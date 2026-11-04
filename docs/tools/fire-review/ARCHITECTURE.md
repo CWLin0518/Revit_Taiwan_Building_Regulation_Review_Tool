@@ -70,6 +70,8 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `ReviewSummaryRow` | `ReviewSummaryRow.cs` | SPEC §12.1 的摘要列；非符合狀態一定要有理由，且拒收只寫「ok／符合」的不可追溯文字；過期標〔需更新〕、推定符號標在條文括號內 |
 | `ReviewSummary`、`ReviewSummarySection` | `ReviewSummary.cs` | SPEC §12.1 的區劃檢討摘要：由 `ReviewTable` 建出每個檢討項目的摘要列、總狀態、統計與圖紙註記（規則版本、檢討時間、過期、推定符號） |
 | `ReviewLegendModel`、`LegendBlock`、`LegendRow` | `ReviewLegendModel.cs` | SPEC §12.2 的四區圖例；`Draw` 排出逐行版面，`SlotRequest` 直接取它的尺寸餵給排版 |
+| `ReviewTableSection`、`ReviewTableClause`、`ReviewTableSymbol`、`ReviewTableApplicability`、`ReviewTableSectionSource` | `ReviewTableSection.cs` | SPEC §12.2 送審版面「防火區劃檢討表」的一節：節次、標題、法源、逐字條文、圖式樣本、結論行（沿用 `LegendRow`）、適用性、判定來源；`Lines` 是這一節印出來的行（P4-T3R，§6.2.21） |
+| `ReviewTableSectionKind`、`ReviewTableSectionDefinition`、`ReviewTableSections` | `ReviewTableSections.cs` | 七節的固定部分：標題、法源、**現行條文逐字原文**（2026-11-04 以 `taiwan-building-code` MCP 核對）、預設圖式、判定來源、條文本身要說的話（`Notes`）；`ManualVerdictText` 是人工節印的空格（P4-T3R，§6.2.21） |
 | `LegendTextMetrics` | `LegendTextMetrics.cs` | 一行字在紙上多寬（em）、超過寬度怎麼斷行（`Wrap`，不丟字、續行不縮排）、要截斷時截在哪（`Cap`，行尾 `…（詳見檢討表）`）。`EmWidth` 全域唯一一份（P4-T05，§6.2.12） |
 | `LegendDrawing`、`LegendLinePlacement` | `LegendDrawing.cs` | 圖例在紙上的逐行位置（公釐、以圖例自己的左下角為原點、Y 向上）與色塊矩形；`Content` 由畫出來的行回推 `LegendContent`，所以「要畫的」與「要比的」同一個來源（P4-T05） |
 | `ReviewLegend` | `ReviewLegend.cs` | 把摘要、檢討表的 Type 彙總、`ReviewMarkupPlan` 畫出來的紅色標示與區劃底色、規則版本／時間／執行狀態填進四個圖例區（P4-T03） |
@@ -1042,6 +1044,54 @@ A1 樣板留給側欄 248.14 mm，1:1 繪製、刻意不調比例的圖例量回
 `docs/verification/log.md`）。剩下**兩條**——`Assimilate` 沒 commit、之後拋例外——**MCP 無法製造**
 （要讓 Revit 拒絕提交交易群組），也就是 I-1 補修的那兩條；它們只有上面的單元測試與程式審查守門，
 已登記在 `docs/verification/checklist.md`。I-1 本身的改動**尚未部署、尚未 MCP 實機重驗**。
+
+#### 6.2.21 送審檢討表的一節長什麼樣（P4-T3R 第 1 步，2026-11-04）
+
+規格見 [`rules/compartment-review-table.md`](rules/compartment-review-table.md)。這一步只做**資料模型**，
+`ReviewLegendModel`／`ReviewLegend` 還沒改，所以既有的四區圖例與 2959 項測試完全不動。
+
+**一節有八個欄位，不是四值 enum。** 退回重做的理由就在這裡：`LegendBlockKind` 是固定四值、`LegendRow`
+只有 `Label`／`Value`／`Color`，表達不出「節次＋法源＋條文段落＋圖式＋結論＋適用性＋判定來源」。
+`ReviewTableSection` 把這些攤開，`ReviewTableSectionKind`（七值，值＝節次）負責身分與印製順序。
+
+**固定的部分與一次執行的部分分開。** 標題、法源、條文、預設圖式、判定來源不隨任何一次檢討改變，
+所以是 `ReviewTableSectionDefinition` 的七個共享實例（`ReviewTableSections.All`），
+一次執行只給 `Applicability`、`Verdict` 與（設定決定的）圖式填滿樣式。
+
+**結論行沿用 `LegendRow`，不另立型別**（AGENT.md 原則 4）。一種「行」從內容一路走到紙上：
+`Draw` 排的是行、`LegendContent` 比的是行，而 `LegendRow` 本來就帶 `Status` 與 `ResultId`——
+讀者要從一個未符合追回結果，靠的就是這兩個欄位。
+
+**條文是常數，且不准改寫。** 每一段 `Clause.Body` 都是 2026-11-04 用 `taiwan-building-code` MCP 取回的
+現行條文逐字原文（差異 21 項見規格 §2）。`ReviewTableSectionTests` 用斷言把三件最關鍵的事釘住：
+不得出現舊制「甲種防火門窗」、第二節第一項要是「昇降機道」而非法律意義不同的「昇降機間」、
+第六節要印第 107 條第三款「每二部昇降機…隔開」而不是初稿的實務解讀。另有一組掃描斷言守住
+用字與標點（編／昇降／區劃／全角標點）與「條文必須以『。』或『：』收尾」（抓截斷）。
+
+**款不能脫離本文的，本文另立一段。** 例如第 83 條的五款、第 100 條第一項第一款、第 110 條的二、三款，
+單獨印出來讀不出在規定什麼，所以本文以 `Citation = "本文"`／`"第一項本文"` 自成一段條文，
+**不與款的文字接在一起**——接起來就不再是逐字原文。
+
+**`Applicability` 的不適用與資料不足一定要寫理由**（建構式直接擋）。「本案不適用」後面什麼都沒有，
+讀者分不出「條件測過了」與「這節被跳過」，正是根 SPEC §18 第 5 項要防的事。資料不足**不折進不適用**：
+「沒有這筆資料」與「這條不管本案」是兩個不同的發現。
+
+**不適用的節不印結論行。** 條文與圖式照印（「考慮過並排除」正是送審表要呈現的），但
+「◎本案人工確認：________」不印——在「本案不適用」底下要人簽一個沒人須負的責任。
+
+**圖式的有無是節的性質，呼叫端改不動。** 第七節沒有平面表示（印「圖式：無圖式」），其餘六節都有；
+建構式比對 `IsNone` 不一致就擋。填滿樣式（`FillPatternName`）先留空，因為用內建樣式名稱還是本工具自建
+固定名稱的 `FilledRegionType` 還沒定（規格 §8 Q-5）；留空的意思是交給 Adapter 退回實心並留警告，
+與 `LegendTemplateChoice` 處理缺樣板的方式一致。
+
+**第七節與第四節用 `Notes` 說出條文本身的問題。** 第七節引的是各類場所消防安全設備設置標準第 190 條，
+不在本專案法規 MCP 的資料範圍，條文未核對（Q-4）；第四節第 100 條第一款引「本編第六十九條第一類、
+第四類」，而現行第 69 條已改用使用類組表、沒有第一類～第四類（Q-1，懸空引用）。兩者都印成
+`※` 開頭的註記：一個既不引條文也不說明原因的節，讀起來像漏做。
+
+**`Source` 會一路帶到 MCP。** 人工節不印任何像判定的字樣（`ManualVerdictText` 有測試擋 OK／符合），
+且 `ReviewTableSectionSource` 要帶進 `fire_review_document_get_output`，否則代理會把五節人工欄位
+當成工具判定過的結果回報（規格 §5.2，接線在後續步驟）。
 
 ### 6.3 待定
 
