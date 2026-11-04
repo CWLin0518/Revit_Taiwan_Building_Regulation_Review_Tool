@@ -108,13 +108,13 @@ C-28 剩下的一半成立；C-31 用兩組參數各跑 `dryRun` 一真一假、
 | ➖ 不需驗證 | 1 | V-15；另有 9 個小項，見第 3.2 節 |
 | 🟡 部分已驗 | 5 | V-36（⑤的程式跑過，顏色待目視）、V-37（第 1～3 項過；4、5 待面板人工覆寫）、V-38（11-02 第 27 輪：①②③④⑥ 通過、C-32 的 (a) 驗證通過；⑦ 最後一項「新圖紙套上指定圖框」與 ⑤ 都**驗不到**，見下）、V-39（建得出來、fallback 過；畫在哪待目視）、V-40（第 1、4 項過） |
 | 🔴 不通過 | 0 | 無。**V-38 於 11-02 第 27 輪從 🔴 改為 🟡**：① 走自動排版已通過，沒有仍在失敗的子項；剩下的 ⑤（要先建鎖比例的樣板）與 ⑦ 的最後一項（FL3 被 C-32 殘餘擋著、產不出圖紙）都是**驗不到**而非不通過 |
-| ⛔ 尚未驗 | 7 | V-41（面板項目「圖說製作」）、V-42（圖說的 MCP 工具）、V-43（排版預覽視窗）、V-44（圖例行寬與理由斷行）、V-45（圖說設定的欄位 UI 與 MCP 參數，含 C-27 的紙張兩項）、V-46（code review 修正後的行為）、V-47（檢討表的圖式樣式，11-04 登記）——入口都已通；**C-26、C-27、C-29、C-32 的 (a) 都已部署**（部署版本 `d61bd1f`），版面類的項目現在驗得出意義了。V-47 的程式**尚未部署**（分支 `feature/fire-review-review-table-format` 未合併） |
+| ⛔ 尚未驗 | 8 | V-41（面板項目「圖說製作」）、V-42（圖說的 MCP 工具）、V-43（排版預覽視窗）、V-44（圖例行寬與理由斷行）、V-45（圖說設定的欄位 UI 與 MCP 參數，含 C-27 的紙張兩項）、V-46（code review 修正後的行為）、V-47（檢討表的圖式樣式，11-04 登記）、V-48（檢討表的 MCP 輸出與面板欄位，11-05 登記）——入口都已通；**C-26、C-27、C-29、C-32 的 (a) 都已部署**（部署版本 `d61bd1f`），版面類的項目現在驗得出意義了。V-47 與 V-48 的程式**尚未部署**（分支 `feature/fire-review-review-table-format` 未合併） |
 
 > 「✅」不代表每個小項都跑過：有些小項本模型缺條件或本設計下不可能出現，逐項寫在下面總表的「沒驗到的部分」欄，彙整在第 3 節。
 
 ---
 
-## 1. 驗證項目總表（V-01～V-47）
+## 1. 驗證項目總表（V-01～V-48）
 
 圖示：✅ 已驗｜🟡 部分已驗｜📝 已驗但缺逐字基線｜⛔ 驗不到｜➖ 不需驗證（理由見第 3.2 節）｜⚠️ 會改模型（先另存備份）
 
@@ -178,6 +178,7 @@ C-28 剩下的一半成立；C-31 用兩組參數各跑 `dryRun` 一真一假、
 | **V-45** | 圖說設定的欄位 UI 與 MCP 參數（SPEC §12.3、原則 1、4；P4-T05、C-27） | 🟡 **11-02 第 25 輪：第 10 項通過、第 11 項確認驗不到，其餘九項仍未驗。** 第 10 項（紙張欄位真的改得動排版）✅：`paperWidthMm=420`＋`paperHeightMm=297` 讓 `settings` 回 420 × 297、圖例寬限制 248.14 → **88.16 mm**、比例重算兩個視圖（plan 1:750、diagram 1:500 → 1:1500）；範圍擋拒也驗了——`paperWidthMm=10` 回「參數 paperWidthMm 必須介於 50 與 2000 之間。」、`paperHeightMm=5000` 回「參數 paperHeightMm 必須介於 50 與 2000 之間。」 | 其餘九項：「圖說設定」摺疊面板的十個欄位與預設值、兩個下拉列出的是這個專案的圖框與樣板、欄位真的改變圖例尺寸與用到的圖框、驗不過就不送出且「重新檢查」不受影響、執行中欄位停用、MCP 的 `choices` 與下拉逐字相同、MCP 參數與面板同效、沒傳就是預設、指定不存在的圖框不被悄悄替換、第 11 項**圖框量得出尺寸時以圖框為準**本專案**驗不到**：A0、A3 兩個圖框都讀不出 `SHEET_WIDTH`／`SHEET_HEIGHT`（已與使用者確認不再嘗試）；第 10 項已於第 25 輪通過（詳第 3.1 節） | 其餘九項下次開 Revit 時驗 |
 | **V-46** | Code review 修正後的行為（P4-T05，ARCHITECTURE §6.2.14） | ⛔ 11-01 未驗（Revit 未開、MCP 未啟動） | 全部六項：排版預覽期間 Revit 主視窗被停用、試跑不回傳圖例 id、切換專案關掉舊視窗、超範圍訊息講得出紙張尺寸、視窗配色對齊面板、失敗後不卡忙碌（詳第 3.1 節） | 下次開 Revit |
 | **V-47** | 檢討表的圖式樣式（P4-T3R 第 4 步，ARCHITECTURE §6.2.24） | ⛔ 11-04 未驗（Revit 未開、MCP 未啟動） | 六個圖式各畫得出自己的樣本、型別名稱穩定且重跑不累積、三段 fallback 都留警告、重跑比對不因樣本而永遠「需更新」、dryRun 不留型別（詳第 3.1 節） | 下次開 Revit |
+| **V-48** | 檢討表的 MCP 輸出與面板欄位（P4-T3R 第 5 步，ARCHITECTURE §6.2.25） | ⛔ 11-05 未驗（Revit 未開、MCP 未啟動） | `_run` 回得出七節的判定來源／適用性／結論、人工節不帶像判定的字樣、`_get_output` 只給固定部分且 `fromThisRun=false`、`reviewTableColumns` 參數與面板下拉走同一個設定（詳第 3.1 節） | 下次開 Revit |
 
 ---
 
@@ -796,6 +797,43 @@ Core 測試驗不到的那幾項（都要 Revit／MCP）。清單與理由見
    `fire_review_document_run {"dryRun":true}` → 跑完後專案裡**不應**出現
    `防火檢討圖式 *` 型別、`BCR_防火檢討_*` 填滿樣式與線樣式。
 8. **平面圖與圖例取同一個型別**（本步驟不適用，留著備查）：平面圖的區劃種類著色**尚未實作**，
+**V-48 檢討表的 MCP 輸出與面板欄位**（2026-11-05 登記，P4-T3R 第 5 步）。檢討表七節的判定來源／適用性／
+結論接進 MCP，欄數設定接進兩邊（規格 [`rules/compartment-review-table.md`](../tools/fire-review/rules/compartment-review-table.md) §5.3、
+[fire-review/ARCHITECTURE.md](../tools/fire-review/ARCHITECTURE.md) §6.2.25）。這三個檔案都在外掛專案
+（參考 Revit API 與 WPF），`Core.Tests` 參考不到，**單元測試一行都驗不到**。
+
+**為什麼還沒驗**：Revit 未開、MCP 未啟動。部署後驗：
+
+1. **`_run` 回得出七節與判定來源**：`fire_review_document_run {"dryRun":true}` →
+   `reviewTable.fromThisRun` 為 `true`、`sectionCount` 為 7、`sections` 剛好七筆且 `ordinal` 依序 1～7；
+   `automaticCount` 為 2、`manualCount` 為 5；第一、二節的 `source` 是 `Automatic`，第三～七節是
+   `Manual`，`sourceText` 分別為「工具判定」「人工確認」。
+2. **人工節不帶任何像判定的字樣**：五個 `Manual` 節的 `verdict` 要麼是空陣列（不適用／資料不足），
+   要麼只有一列且 `text` 逐字等於 `reviewTable.manualVerdictText`（`◎本案人工確認：________`）；
+   **任何一節的 `verdict[].text` 都不得出現「OK」或「符合」**，除非那一節的 `source` 是 `Automatic`。
+3. **適用性三態都帶理由**：每一節的 `applicability.kind` 是 `Applicable`／`NotApplicable`／
+   `Undetermined` 之一；後兩者的 `reason` **不得為空字串**，`text` 以「本案不適用：」或
+   「本案資料不足：」開頭。第三、四、七節在任何模型上都應是 `Undetermined`（Q-1／Q-2／Q-4）。
+4. **`_get_output` 只給固定部分且說出來**：`fire_review_document_get_output` →
+   `reviewTable.fromThisRun` 為 `false`、七節都有 `source`／`sourceText`／`legalReference`／`symbol`，
+   但**沒有** `applicability`、`verdict`、`lines`、`text` 四個欄位（不是空值，是不存在）。
+5. **`verdict` 追得回結果**：找一個有未符合的套件跑 `_run`，第一或第二節的 `verdict` 要有多於一列，
+   首列是 `◎…→未符合`，後續列各帶 `resultId`（非 null）與 `statusText`；把 `resultId` 餵給
+   `fire_review_describe_result` 要查得到同一筆。
+6. **`text` 與 `lines` 和圖例一致**：任一節的 `text` 應為
+   「⟨節次⟩⟨標題⟩（⟨判定來源⟩）：⟨適用性⟩…」；`lines` 的第一行應等於 `heading`，且 `lines` 裡
+   出現的條文與圖例視圖上看到的文字**逐字相同**（抽查第二節的「昇降機道」一句）。
+7. **條文本體不在 JSON 裡**：`sections[].clauseCount` 大於 0、`clauseCitations` 是款目名稱的陣列
+   （例「第七十九條第一項」），而回傳中**沒有** `clauses` 這個欄位。
+8. **欄數參數生效**：`fire_review_document_run {"dryRun":true,"reviewTableColumns":1}` 與
+   `{"dryRun":true,"reviewTableColumns":2}` 兩次比較 → `settings.reviewTableColumns` 分別回 1 與 2；
+   `produced.layout` 的 legend slot **單欄比雙欄窄而高**（A1 預設下約 247.9×286 對 246.8×210 mm）。
+   傳 `0` 或 `3` 要被擋下並回中文範圍訊息。
+9. **面板欄位與 MCP 同一個設定**：面板「圖說製作」›「圖說設定」展開 → 多一個「檢討表欄數」下拉，
+   兩個選項是「雙欄（左一、二節）」與「單欄依序」，預設選中雙欄；「把區劃單線圖放上圖紙」勾選框
+   移到自己一列且沒有被擠掉。選「單欄依序」按預覽，排出來的圖例要與第 8 項 `reviewTableColumns=1`
+   的尺寸一致（面板與 MCP 走同一段 use case，原則 1）。
+
    做出來之後要回來驗「表上的樣本與圖上的網格是同一種」。
 
 V-34 於 10-30 在原始檔驗完（log 第 20 輪），第 6～8 項不需驗證（第 3.2 節）。以下保留當時的驗證步驟備查。

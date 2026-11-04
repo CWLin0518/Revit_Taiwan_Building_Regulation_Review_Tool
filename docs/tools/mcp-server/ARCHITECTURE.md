@@ -62,7 +62,7 @@ MCP 工具只是薄殼，做三件事：讀參數、呼叫 use case、把結果�
 | 明細 | `ReviewEntryReport.Describe` | `fire_review_describe_result` → 同左 |
 | 批次設定 | 面板 → `FireReviewParameterDraft` → `RevitFireReviewParameterWriter` | `fire_review_set_parameters` → 同左 |
 | 圖說能不能產生 | `FireReviewDocumentWindow.RequestScan` → `FireReviewDocumentModel.Read` | `fire_review_document_check` → 同左 |
-| 圖說設定（十個欄位） | `FireReviewDocumentWindow` 的「圖說設定」`Expander`（`DocumentationSettingsEditor`） | `fire_review_document_check`／`_document_run` 的十個同名參數 → 同一個 `DocumentationSettings` |
+| 圖說設定（十一個欄位） | `FireReviewDocumentWindow` 的「圖說設定」`Expander`（`DocumentationSettingsEditor`） | `fire_review_document_check`／`_document_run` 的十一個同名參數 → 同一個 `DocumentationSettings` |
 | 圖框與圖例樣板的候選清單 | 「圖說設定」的兩個下拉 ← `FireReviewDocumentModel.ReadChoices` | `fire_review_document_check` 的 `choices` → 同左 |
 | 產生圖說 | `FireReviewDocumentWindow` 的「預覽」／「產生圖說」 → `FireReviewDocumentModel.TryProduce` | `fire_review_document_run` → 同左 |
 | 排版（視埠位置） | `FireReviewDocumentWindow` 的「排版預覽」 → `SheetLayoutPreviewWindow` 拖曳 → `TryProduce(placements:…)` | `fire_review_document_run` 的 `placements`（`slotKey` ＋中心點公釐）→ 同左 |
@@ -197,7 +197,7 @@ HTTP 200 application/json
 | `fire_review_describe_result` | U | 單一項目的完整明細，內容與視窗「複製明細」相同（`checkFreshness` 預設 false） |
 | `fire_review_document_check` | U | 圖說製作的前置檢查：`eligibility`（`canIssue`／`canPreview`／`blocked`／`staleBlock`／`reason`）與圖紙會印的檢討摘要；另回傳 `choices`（可選的圖框與圖例樣板名稱）與 `settings`（本次參數組出來的圖說設定）；不建立任何視圖或圖紙 |
 | `fire_review_document_run` | W | 產生圖說：檢討摘要與圖例 → 畫進圖例視圖 → 排上檢討圖紙，整段一個復原步驟；**`dryRun` 預設 true**；`placements` 可指定視埠中心位置（面板「排版預覽」的代理版）；回傳 `report`（與視窗同一份報告）、`settings`（本次用的圖說設定）與 `produced`（圖紙、圖例、排版的 UniqueId 與毫米值） |
-| `fire_review_document_get_output` | R | 讀回目前模型裡的圖說產出：套件記住的 UniqueId、實際找到的圖紙（圖號、圖框、視埠）與圖例視圖，以及 `missingLegendUniqueIds`（記住了但已被刪除的） |
+| `fire_review_document_get_output` | R | 讀回目前模型裡的圖說產出：套件記住的 UniqueId、實際找到的圖紙（圖號、圖框、視埠）與圖例視圖，以及 `missingLegendUniqueIds`（記住了但已被刪除的）；另回 `reviewTable`＝檢討表七節的節次、標題、法源與**判定來源**（`fromThisRun=false`，不重算圖說所以不含適用性與結論） |
 
 `fire_review_check`、`get_results`、`describe_result`、`document_check` 標為 U，是因為它們和視窗開啟時一樣，會把「需更新」等判定寫回套件，但不會產生新的檢討結果或圖說。
 
@@ -211,7 +211,7 @@ HTTP 200 application/json
 
 三個工具的 `lineLimit` 傳 **0** 表示「只要行數不要內容」：每一塊回空的 `lines` 與 `truncated=true`，`lineCount` 照樣說出全部有幾行，用來先看報告有多大。
 
-`fire_review_document_check` 與 `_document_run` 的**圖說設定參數**是面板「圖說設定」那一組欄位的代理版，兩個工具開的是同一組十個，全部可省略（省略就是 `DocumentationSettings` 的預設值）：`textHeightMm`（0.5～20，預設 2.5）、`areaDecimals`（0～4，預設 2）、`sheetNumberPrefix`（不可空白，預設 `FR`）、`legendMaxWidthMm`（40～2000 或 null＝依圖框樣板側欄）、`maxRowLines`（0＝不限行數，最多 20）、`titleBlockTypeName`、`legendTemplateName`（兩者 null＝由專案決定／不套用）、`includeSingleLineDiagram`（預設 true）、`paperWidthMm`／`paperHeightMm`（50～2000，預設 A1 的 841／594；**圖框讀得出圖紙寬高時以圖框量到的為準**，讀不出來才用這兩個值並在註記裡說明——見 fire-review ARCHITECTURE §6.2.16）。
+`fire_review_document_check` 與 `_document_run` 的**圖說設定參數**是面板「圖說設定」那一組欄位的代理版，兩個工具開的是同一組十一個，全部可省略（省略就是 `DocumentationSettings` 的預設值）：`textHeightMm`（0.5～20，預設 2.5）、`areaDecimals`（0～4，預設 2）、`sheetNumberPrefix`（不可空白，預設 `FR`）、`legendMaxWidthMm`（40～2000 或 null＝依圖框樣板側欄）、`maxRowLines`（0＝不限行數，最多 20）、`reviewTableColumns`（1～2，預設 2＝送審表本身的雙欄形狀，左欄一、二節；1＝一到七節依序排成一欄。寬度上限是整張表的，兩欄各分一半，所以改欄數只改斷行）、`titleBlockTypeName`、`legendTemplateName`（兩者 null＝由專案決定／不套用）、`includeSingleLineDiagram`（預設 true）、`paperWidthMm`／`paperHeightMm`（50～2000，預設 A1 的 841／594；**圖框讀得出圖紙寬高時以圖框量到的為準**，讀不出來才用這兩個值並在註記裡說明——見 fire-review ARCHITECTURE §6.2.16）。
 
 兩個名稱型參數要填什麼，從 `fire_review_document_check` 的 `choices` 讀：`titleBlockTypeNames` 是專案裡的圖框，拼法是「家族名 : 類型名」；`legendTemplateNames` 已經排除套不到本專案圖例的樣板（`legendHost` 說明圖例會建在圖例視圖還是繪圖視圖）。指定了但專案裡找不到時**不會悄悄換成別的**，會照常產生並在註記裡說明。回傳的 `settings` 是本次實際用的設定，其中 `legendWidthLimitMm` 是沒傳 `legendMaxWidthMm` 時圖例實際被排到多寬的唯一答案。
 

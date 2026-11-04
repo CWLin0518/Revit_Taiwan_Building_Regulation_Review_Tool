@@ -3,8 +3,15 @@ using System.Linq;
 using BuildingRegulationReview.Application.Documentation;
 using BuildingRegulationReview.Application.Reviews;
 using BuildingRegulationReview.Domain.ReviewPackages;
+using BuildingRegulationReview.Domain.Reviews;
 using BuildingRegulationReview.FireReview;
 using BuildingRegulationReview.Mcp.Json;
+
+// 兩個命名空間各有一個 ReviewTableSection，而這個檔案兩個都要用（Reviews 的是檢討結果表的檢討項目
+// 區塊，Documentation 的是送審檢討表的一節）。別名放在這裡而不是把其中一個改名：Documentation 那一個
+// 有十個同字首的兄弟型別（ReviewTableSymbol、ReviewTableClause、ReviewTableVerdict…），改一個會讓
+// 整族名稱不一致，改一族則是上百處編輯換不到任何行為（ARCHITECTURE §6.2.25）。
+using ReviewTableSection = BuildingRegulationReview.Application.Documentation.ReviewTableSection;
 
 namespace BuildingRegulationReview.Mcp.FireReview
 {
@@ -53,6 +60,7 @@ namespace BuildingRegulationReview.Mcp.FireReview
             // passed no width: the column the paper leaves beside the plan.
             ["legendWidthLimitMm"] = settings.LegendWidthLimitMm,
             ["maxRowLines"] = settings.MaxRowLines,
+            ["reviewTableColumns"] = settings.ReviewTableColumns,
             ["paperWidthMm"] = settings.Layout.PaperWidthMm,
             ["paperHeightMm"] = settings.Layout.PaperHeightMm
         };
@@ -110,6 +118,109 @@ namespace BuildingRegulationReview.Mcp.FireReview
                 }))
             };
         }
+
+        /// <summary>
+        /// The seven sections of the 防火區劃檢討表 (table spec §3.2), each saying who decided it.
+        /// </summary>
+        /// <param name="legend">
+        /// The table this run built, or null when nothing was recomputed — the readback tool's case.
+        /// Null gives the seven sections' fixed half only (<see cref="ReviewTableSections.All"/>) and
+        /// says so in <c>fromThisRun</c>; it never guesses an applicability or a conclusion, because
+        /// those are what that one run's results decided and re-deriving them here would be a second
+        /// answer to a question only the use case may answer (AGENT.md §3).
+        /// </param>
+        /// <remarks>
+        /// <c>source</c> is the field this exists for. Five of the seven sections print the statute
+        /// and a blank for a person to sign (<see cref="ReviewTableSections.ManualVerdictText"/>);
+        /// an agent that read those as the tool's own findings would report 七節全部檢討完畢 off a
+        /// table where five were never checked (table spec §5.2, ARCHITECTURE §6.2.21). The statute
+        /// bodies are deliberately left out — they are constants, identical on every sheet, and
+        /// printing all twenty-odd paragraphs would bury the two fields that differ per run; the
+        /// citations say which clauses are there and <c>rules/compartment-review-table.md</c> §2.1
+        /// carries the words.
+        /// </remarks>
+        public static JsonObject ReviewTable(ReviewLegendModel legend)
+        {
+            var sections = new JsonArray();
+            foreach (var definition in ReviewTableSections.All)
+                sections.Add(Section(definition, legend?.Section(definition.Kind)));
+
+            return new JsonObject
+            {
+                // 「這張表是這一趟算出來的」還是「只有七節的固定部分」：讀回工具不重算圖說，所以它
+                // 回得出每一節是誰判定的，但回不出本案適不適用——代理要分得出自己讀到的是哪一種。
+                ["fromThisRun"] = legend != null,
+                ["sectionCount"] = ReviewTableSections.Count,
+                ["automaticCount"] = ReviewTableSections.All
+                    .Count(definition => definition.Source == ReviewTableSectionSource.Automatic),
+                ["manualCount"] = ReviewTableSections.All
+                    .Count(definition => definition.Source == ReviewTableSectionSource.Manual),
+
+                // 人工節印的那一行空格，逐字給出去：代理比對圖例讀回的行時，靠它認出「這一行是等人簽
+                // 的空格」，而不是把它當成某種判定結果。
+                ["manualVerdictText"] = ReviewTableSections.ManualVerdictText,
+                ["sections"] = sections
+            };
+        }
+
+        private static JsonValue Section(ReviewTableSectionDefinition definition, ReviewTableSection section)
+        {
+            var result = new JsonObject
+            {
+                ["kind"] = JsonValue.Of(definition.Kind),
+                ["ordinal"] = definition.Ordinal,
+                ["ordinalText"] = definition.OrdinalText,
+                ["title"] = definition.Title,
+                ["legalReference"] = definition.LegalReference,
+                ["heading"] = definition.HeadingText,
+                ["source"] = JsonValue.Of(definition.Source),
+                ["sourceText"] = ReviewTableSectionSourceText.Label(definition.Source),
+                ["clauseCount"] = definition.Clauses.Count,
+                ["clauseCitations"] = JsonValue.Array(definition.Clauses.Select(clause => clause.Citation)),
+                ["notes"] = JsonValue.Array(definition.Notes),
+                ["symbol"] = Symbol(section?.Symbol ?? definition.Symbol)
+            };
+
+            if (section == null) return result;
+
+            // 適用性的三個狀態不折成兩個：「本案不適用」與「本案資料不足」是兩個不同的發現，理由也
+            // 一併給出去（根 SPEC §18 第 5 項）。文字一律是 Application 層寫的，這裡不另外造句。
+            result["applicability"] = new JsonObject
+            {
+                ["kind"] = JsonValue.Of(section.Applicability.Kind),
+                ["isApplicable"] = section.Applicability.IsApplicable,
+                ["reason"] = section.Applicability.Reason,
+                ["text"] = section.Applicability.Text
+            };
+
+            // 不適用的節沒有結論（PrintedLines 也不印），所以這裡是空陣列而不是一行像判定的字樣。
+            result["verdict"] = new JsonArray(section.Verdict.Select(row => (JsonValue)new JsonObject
+            {
+                ["text"] = row.Text,
+                ["label"] = row.Label,
+                ["value"] = row.Value,
+                ["status"] = JsonValue.Of(row.Status),
+                ["statusText"] = row.Status.HasValue ? ReviewStatusText.Label(row.Status.Value) : null,
+
+                // 讀者從一個未符合追回結果靠的就是這個，所以明細列一定要帶得出去（表格規格 §5.1）。
+                ["resultId"] = JsonValue.Of(row.ResultId)
+            }));
+
+            result["lines"] = JsonValue.Array(section.Lines);
+            result["text"] = section.SummaryText;
+            return result;
+        }
+
+        private static JsonValue Symbol(ReviewTableSymbol symbol) => new JsonObject
+        {
+            ["name"] = symbol.IsNone ? null : symbol.Name,
+            ["isNone"] = symbol.IsNone,
+
+            // 圖例樣本與平面圖的區劃著色取的是同一個鍵，所以代理驗「表上的樣本與圖上的網格是同一種」
+            // 要讀的是這個，不是名稱（§6.2.24）。
+            ["styleKey"] = symbol.StyleKey,
+            ["text"] = symbol.Text
+        };
 
         /// <summary>
         /// The report the window shows, block by block, with each block's lines capped at

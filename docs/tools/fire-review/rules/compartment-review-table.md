@@ -260,6 +260,23 @@ Q-5 與圖式慣例已與使用者定案：**由本工具建立固定名稱的 `
 不印任何像判定的字樣（不印 OK、不印符合），`Source` 標 `Manual`，MCP 的輸出也要帶這個欄位，
 讓代理不會把人工節當成工具判定的結果。
 
+### 5.3 實作狀態（2026-11-05，P4-T3R 第 5 步）
+
+MCP 與面板已接線，見 [`ARCHITECTURE.md`](../ARCHITECTURE.md) §6.2.25：
+
+- `fire_review_document_run` 回傳 `reviewTable`：七節逐節的 `source`／`sourceText`（`Automatic`＝
+  工具判定、`Manual`＝只印條文與人工確認欄位）、`applicability`（三態＋理由）、`verdict`
+  （含 `status` 與 `resultId`）、`symbol.styleKey`、`lines`，以及一行摘要 `text`。
+- `fire_review_document_get_output` **不重算圖說**，所以只回七節的固定部分（節次、標題、法源、
+  判定來源、圖式）並把 `fromThisRun` 標成 `false`；本案適用性與結論要向 `_run`（可先 `dryRun`）要。
+  讀回工具不自己推一次適用性——那是某一次 run 的 evidence 決定的。
+- `reviewTable.manualVerdictText` 逐字給出 `◎本案人工確認：________`，讓代理從圖例讀回的行裡認得出
+  哪一行是等人簽的空格。
+- **條文本體不進 JSON**（常數、每張圖都一樣，全印會埋掉每趟才變的兩個欄位），回傳的是 `clauseCount`
+  ＋ `clauseCitations`；逐字原文見 §2.1。要逐字比對可讀 `lines`。
+- 欄數（§6.1）開成第十一個圖說設定參數 `reviewTableColumns`（1～2，預設 2），面板是「檢討表欄數」
+  下拉（雙欄／單欄依序）。
+
 ---
 
 ## 6. 版面
@@ -312,7 +329,7 @@ Phase 4 共 41 個 commit 全在未合併的 `feature/fire-review-documentation-
 | P4-T04 | `ManagedOutputKind.Sheet`、`SheetTitleBlockChoice`、`SheetAssemblyPlan`、`RevitSheetWriter`、圖框量測 | **保留**。圖紙組裝與內容無關 |
 | P4-T05 | `ReviewLegendModel.Draw`／`LegendDrawing`／`LegendLinePlacement` | **局部重做（已完成，2026-11-04）**。雙欄已做（`ReviewTableColumns`、`Draw` 的 `columns`／`maxColumnHeightMm`）；圖式樣本已接通（`LegendLinePlacement.FillPatternName` 帶 `ReviewTableSymbol.StyleKey`，六個圖式都畫樣本，Revit 端取樣式見 §4.1）；**條文段落縮排不做**，理由見 §6.1 與 §8 Q-7 |
 | P4-T05 | `RevitLegendWriter` | **局部擴充（已完成，2026-11-04）**。圖式樣本改由新增的 `ReviewSymbolStyles` 解析（網格／線框／實心＋三段 fallback），沒有顏色的樣本也畫得出來；樣本與色塊用不同簽章，讀回只算色塊。實作見 §4.1，Revit 實機驗證待補 |
-| P4-T05 | use case、過期防護、面板項目、`fire_review_document_*` MCP 工具、排版預覽、設定 UI | **保留**。介面不變，只是內容換了；MCP 輸出要多帶 `Source`（§5.2） |
+| P4-T05 | use case、過期防護、面板項目、`fire_review_document_*` MCP 工具、排版預覽、設定 UI | **保留**。介面不變，只是內容換了。**MCP 輸出已多帶 `Source`**（已完成，2026-11-05）：`_run` 回 `reviewTable`（判定來源＋適用性＋結論），`_get_output` 回七節的固定部分並標 `fromThisRun=false`；欄數開成第十一個設定參數與面板下拉（§5.3） |
 
 **結論：不需要整支退回，也不必回到 Phase 3。** 退回點是兩塊：
 

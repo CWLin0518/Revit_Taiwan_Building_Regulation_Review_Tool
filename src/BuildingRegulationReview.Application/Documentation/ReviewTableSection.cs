@@ -434,6 +434,51 @@ public sealed class ReviewTableSection
     /// <summary>The lines this section prints, as text — <see cref="PrintedLines"/> without the layout's share.</summary>
     public IEnumerable<string> Lines => PrintedLines.Select(line => line.Text);
 
+    /// <summary>
+    /// What marks the 未符合／待確認 rows a conclusion lists under its headline, so a one-line summary
+    /// can say they are there without repeating them (table spec §5.1).
+    /// </summary>
+    public const string VerdictDetailSuffixFormat = "（另 {0} 列明細）";
+
+    /// <summary>
+    /// This section in one line: 節次、標題、誰判定的、適用性，and the conclusion's headline —
+    /// 「一、面積區劃（工具判定）：本案適用；◎區劃面積 共 3 處，皆符合規定→OK」.
+    /// </summary>
+    /// <remarks>
+    /// Here rather than in the adapters because it is the sentence that stops the misreading
+    /// <c>Source</c> exists to prevent: <c>fire_review_document_get_output</c> and
+    /// <c>fire_review_document_run</c> hand it to an agent beside the structured fields, and a second
+    /// spelling of it in the MCP layer would be a second answer to 「這一節是誰判定的」.
+    /// Unlike <see cref="PrintedLines"/> it always states the applicability — a summary that omitted
+    /// 「本案適用」 would read as a section whose condition was never tested — and it never prints the
+    /// conclusion of a section that does not apply, for the reason <see cref="PrintedLines"/> does not
+    /// either.
+    /// </remarks>
+    public string SummaryText
+    {
+        get
+        {
+            var text = string.Format(
+                CultureInfo.InvariantCulture,
+                "{0}{1}（{2}）：{3}",
+                OrdinalText,
+                Title,
+                ReviewTableSectionSourceText.Label(Source),
+                Applicability.Text);
+
+            if (!Applicability.IsApplicable || Verdict.Count == 0) return text;
+
+            text += "；" + Verdict[0].Text;
+            if (Verdict.Count > 1)
+            {
+                text += string.Format(
+                    CultureInfo.InvariantCulture, VerdictDetailSuffixFormat, Verdict.Count - 1);
+            }
+
+            return text;
+        }
+    }
+
     /// <summary>True when something this section prints needs the legend's colour column.</summary>
     public bool HasSwatches => PrintedLines.Any(line => line.HasSample);
 

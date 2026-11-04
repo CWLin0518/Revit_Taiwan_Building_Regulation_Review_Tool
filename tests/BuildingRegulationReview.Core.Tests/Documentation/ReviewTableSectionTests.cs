@@ -383,4 +383,80 @@ public class ReviewTableSectionTests
     {
         Assert.Throws<ArgumentNullException>(() => new ReviewTableSection(ReviewTableSectionKind.CompartmentArea, null!));
     }
+
+    /// <summary>
+    /// The one line <c>fire_review_document_*</c> hands an agent beside the structured fields. It has
+    /// to name who decided the section, because an agent that could not tell 工具判定 from 人工確認
+    /// would report 七節全部檢討完畢 off a table where five were left for a person (table spec §5.2).
+    /// </summary>
+    [Fact]
+    public void TheOneLineSummaryNamesWhoDecidedTheSectionAndWhetherItApplies()
+    {
+        var automatic = new ReviewTableSection(
+            ReviewTableSectionKind.CompartmentArea,
+            ReviewTableApplicability.Applicable(),
+            new[] { new LegendRow("◎區劃面積 共 3 處，皆符合規定→OK") });
+
+        Assert.Equal(
+            "一、面積區劃（工具判定）：本案適用；◎區劃面積 共 3 處，皆符合規定→OK",
+            automatic.SummaryText);
+
+        var manual = ReviewTableSection.Manual(
+            ReviewTableSectionKind.ElevatorShaft,
+            ReviewTableApplicability.Applicable("本案設有昇降機道"));
+
+        Assert.Equal(
+            "五、昇降機道區劃（人工確認）：本案適用：本案設有昇降機道；◎本案人工確認：________",
+            manual.SummaryText);
+    }
+
+    /// <summary>
+    /// 「3 處未符合」 with nothing after it cannot be checked (table spec §5.1), so the summary says
+    /// the rows are there rather than letting one line read as the whole conclusion.
+    /// </summary>
+    [Fact]
+    public void TheOneLineSummarySaysHowManyDetailRowsTheConclusionListsUnderIt()
+    {
+        var section = new ReviewTableSection(
+            ReviewTableSectionKind.VerticalShaft,
+            ReviewTableApplicability.Applicable(),
+            new[]
+            {
+                new LegendRow("◎豎道區劃 共 4 處，其中 2 處未符合→未符合"),
+                new LegendRow("梯廳 B1", "面積 120 ㎡ — 未符合"),
+                new LegendRow("管道間 3F", "維修門無遮煙性能 — 未符合")
+            });
+
+        Assert.StartsWith(
+            "二、豎道區劃（工具判定）：本案適用；◎豎道區劃 共 4 處，其中 2 處未符合→未符合",
+            section.SummaryText);
+        Assert.EndsWith(
+            string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                ReviewTableSection.VerdictDetailSuffixFormat, 2),
+            section.SummaryText);
+    }
+
+    /// <summary>
+    /// A section that does not apply has no conclusion to summarise, exactly as it has none to print:
+    /// a 「◎本案人工確認：________」 reported under 「本案不適用」 asks for a confirmation nobody owes.
+    /// </summary>
+    [Fact]
+    public void TheOneLineSummaryOfASectionThatDoesNotApplyCarriesNoConclusion()
+    {
+        var section = ReviewTableSection.Manual(
+            ReviewTableSectionKind.EmergencyElevatorShaft,
+            ReviewTableApplicability.NotApplicable("地上層數 6 層，未達第五十五條第一款之十層"));
+
+        Assert.Equal(
+            "六、緊急用昇降機道區劃（人工確認）：本案不適用：地上層數 6 層，未達第五十五條第一款之十層",
+            section.SummaryText);
+        Assert.DoesNotContain(ReviewTableSections.ManualVerdictText, section.SummaryText);
+
+        // 未產生 is the same shape: the statute is still there, the conclusion is not.
+        var notProduced = ReviewTableSection.NotProduced(ReviewTableSectionKind.CompartmentArea);
+        Assert.Contains(ReviewTableApplicability.UndeterminedPrefix, notProduced.SummaryText);
+        Assert.Contains(
+            ReviewTableSectionSourceText.Label(ReviewTableSectionSource.Automatic),
+            notProduced.SummaryText);
+    }
 }

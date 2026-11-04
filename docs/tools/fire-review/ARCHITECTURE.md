@@ -70,7 +70,7 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `ReviewSummaryRow` | `ReviewSummaryRow.cs` | SPEC §12.1 的摘要列；非符合狀態一定要有理由，且拒收只寫「ok／符合」的不可追溯文字；過期標〔需更新〕、推定符號標在條文括號內 |
 | `ReviewSummary`、`ReviewSummarySection` | `ReviewSummary.cs` | SPEC §12.1 的區劃檢討摘要：由 `ReviewTable` 建出每個檢討項目的摘要列、總狀態、統計與圖紙註記（規則版本、檢討時間、過期、推定符號） |
 | `ReviewLegendModel`、`LegendBlock`、`LegendRow` | `ReviewLegendModel.cs` | SPEC §12.2 的一張表：永遠七節的 `Sections`（檢討表）＋三區 `LegendBlock`（構件防火時效對照、顏色說明、檢討紀錄）。`Draw` 把七節排在三區之前，依 `columns` 分欄排出逐行版面（雙欄的左欄＝`TwoColumnLeftSections`，一節不切兩欄，放不下整節往下一欄流）；`SlotRequest` 直接取它的尺寸餵給排版（P4-T3R 改寫，§6.2.22、§6.2.23） |
-| `ReviewTableSection`、`ReviewTableLine`、`ReviewTableClause`、`ReviewTableSymbol`、`ReviewTableApplicability`、`ReviewTableSectionSource` | `ReviewTableSection.cs` | SPEC §12.2 送審版面「防火區劃檢討表」的一節：節次、標題、法源、逐字條文、圖式樣本（`StyleKey`＝樣式鍵，§6.2.24）、結論行（沿用 `LegendRow`）、適用性、判定來源。`PrintedLines`（`ReviewTableLine`：是否標題、是否可截短、色塊）是這一節印什麼的**單一來源**，`Lines` 與 `ReviewLegendModel.Draw` 都讀它（P4-T3R，§6.2.21、§6.2.22）。**命名注意**：與 `Application.Reviews.ReviewTableSection`（檢討表的檢討項目區塊）同名，同時 import 兩個命名空間時要用 `using` 別名 |
+| `ReviewTableSection`、`ReviewTableLine`、`ReviewTableClause`、`ReviewTableSymbol`、`ReviewTableApplicability`、`ReviewTableSectionSource` | `ReviewTableSection.cs` | SPEC §12.2 送審版面「防火區劃檢討表」的一節：節次、標題、法源、逐字條文、圖式樣本（`StyleKey`＝樣式鍵，§6.2.24）、結論行（沿用 `LegendRow`）、適用性、判定來源。`PrintedLines`（`ReviewTableLine`：是否標題、是否可截短、色塊）是這一節印什麼的**單一來源**，`Lines` 與 `ReviewLegendModel.Draw` 都讀它（P4-T3R，§6.2.21、§6.2.22）；`SummaryText` 是這一節一行摘要（節次＋標題＋判定來源＋適用性＋結論首列）的單一來源，MCP 當 `text` 帶出去（§6.2.25）。**命名注意**：與 `Application.Reviews.ReviewTableSection`（檢討結果表的檢討項目區塊）同名，**決定不改名**（§6.2.25），同時 import 兩個命名空間時要用 `using` 別名 |
 | `ReviewTableVerdict` | `ReviewTableVerdict.cs` | 自動節（一、二）的結論行彙總（檢討表規格 §5.1）：`◎⟨發現⟩→⟨判定⟩` 一行，後面逐列列出未符合與待確認的摘要原文行。只加文字不判定，待確認不得印成 OK（P4-T3R，§6.2.22） |
 | `ReviewTableCaseFacts`、`ReviewTableApplicabilityRules` | `ReviewTableApplicabilityRules.cs` | 七節的適用性推導（檢討表規格 §3.3）：facts 只讀該次 run 自己存的 evidence，推不出來就「資料不足＋說出缺什麼」，不猜、不補預設值（P4-T3R，§6.2.22） |
 | `ReviewTableSectionKind`、`ReviewTableSectionDefinition`、`ReviewTableSections` | `ReviewTableSections.cs` | 七節的固定部分：標題、法源、**現行條文逐字原文**（2026-11-04 以 `taiwan-building-code` MCP 核對）、預設圖式、判定來源、條文本身要說的話（`Notes`）；`ManualVerdictText` 是人工節印的空格（P4-T3R，§6.2.21） |
@@ -98,9 +98,9 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `FireReviewDocumentModel`、`FireReviewDocumentResult` | `src/BuildingRegulationReview/FireReview/FireReviewDocumentModel.cs` | 圖說的 use case（外掛專案，吃 `Document`、不碰 WPF）：`Read`（能不能出圖，不開交易）、`ReadChoices`（圖框與圖例樣板的候選清單，單一讀取點，§6.2.13）、`Produce`／`TryProduce`（外層 `TransactionGroup` 底下建圖例→量紙張→讀回圖紙→排版→組裝→回寫工作包，`dryRun` 整批復原）（P4-T05，§6.2.8） |
 | `DocumentationReport`、`DocumentationReportSection` | `DocumentationReport.cs` | 一次圖說製作給人看的樣子：一行標題＋六塊（模型變更／檢討摘要／圖紙排版／註記／需人工處理／逐項結果）。面板項目與 MCP 工具共用；被擋的理由優先於圖紙摘要，同一句話只出現一次但只有一個階段知道的話一定出現（P4-T05，§6.2.9） |
 | `FireReviewDocumentWindow`、`FireReviewDocumentCommand`、`ReviewPackagePicker` | `src/BuildingRegulationReview/FireReview/`、`src/BuildingRegulationReview/FireReviewDocumentCommand.cs` | 面板項目「圖說製作」：無模式視窗（掃描／預覽／產生都經一個 `ExternalEvent`）、面板進入點、三個面板項目共用的套件選擇流程（P4-T05，§6.2.9）；視窗嵌一個 `DocumentationSettingsEditor`，按鈕按下時才讀欄位、掃描時順便填下拉清單（§6.2.13） |
-| `DocumentCheckTool`、`DocumentRunTool`、`DocumentOutputTool`、`FireReviewDocumentJson` | `src/BuildingRegulationReview/Mcp/FireReview/FireReviewMcpTools.cs`、`FireReviewDocumentJson.cs` | 圖說的三個 MCP 工具（`fire_review_document_check`／`_run`／`_get_output`）與它們的 JSON：包的是面板按下去呼叫的同一段 use case 與同一份 `DocumentationReport` 用字，只多加 UniqueId、毫米與筆數（P4-T05，§6.2.10）；`_check` 與 `_run` 開同樣十個圖說設定參數（`AddDocumentSettingsSchema`／`DocumentSettings` 共用一份），`_check` 另回傳 `choices`（§6.2.13、§6.2.16） |
+| `DocumentCheckTool`、`DocumentRunTool`、`DocumentOutputTool`、`FireReviewDocumentJson` | `src/BuildingRegulationReview/Mcp/FireReview/FireReviewMcpTools.cs`、`FireReviewDocumentJson.cs` | 圖說的三個 MCP 工具（`fire_review_document_check`／`_run`／`_get_output`）與它們的 JSON：包的是面板按下去呼叫的同一段 use case 與同一份 `DocumentationReport` 用字，只多加 UniqueId、毫米與筆數（P4-T05，§6.2.10）；`_check` 與 `_run` 開同樣十一個圖說設定參數（`AddDocumentSettingsSchema`／`DocumentSettings` 共用一份，含檢討表欄數），`_check` 另回傳 `choices`；`_run` 與 `_get_output` 回傳 `reviewTable`＝七節的判定來源、適用性與結論（§6.2.13、§6.2.16、§6.2.25） |
 | `SheetLayoutPreviewWindow` | `src/BuildingRegulationReview/Documentation/SheetLayoutPreviewWindow.cs` | 共用的排版預覽視窗（DESIGN §4.1）：畫紙張、保留區與每個視埠，拖曳安排位置，隨拖曳列出重疊／超出邊界／放不下，「重新排版」，有擋下的問題時不讓確定。只顯示與拖曳，位置與碰撞一律問 `SheetLayout`（P4-T05，§6.2.11） |
-| `DocumentationSettingsEditor` | `src/BuildingRegulationReview/Documentation/DocumentationSettingsEditor.cs` | 共用的「圖說設定」`Expander`（DESIGN §4.1，預設收合）：十個 `DocumentationSettings` 欄位（含紙張寬高，§6.2.16）、以宣告的範圍常數做中文範圍檢查（`TryBuild`／`BuildOrDefault`）、下拉清單由呼叫端在 API context 讀好的 `DocumentationChoices` 填（`ShowChoices`）。自己不讀模型（P4-T05，§6.2.13） |
+| `DocumentationSettingsEditor` | `src/BuildingRegulationReview/Documentation/DocumentationSettingsEditor.cs` | 共用的「圖說設定」`Expander`（DESIGN §4.1，預設收合）：十一個 `DocumentationSettings` 欄位（含紙張寬高與「檢討表欄數」下拉，§6.2.16、§6.2.25）、以宣告的範圍常數做中文範圍檢查（`TryBuild`／`BuildOrDefault`）、下拉清單由呼叫端在 API context 讀好的 `DocumentationChoices` 填（`ShowChoices`）。自己不讀模型（P4-T05，§6.2.13） |
 
 檔案欄的相對路徑以 `src/BuildingRegulationReview.Application/Documentation/` 為基準；標 `Revit/` 開頭的兩個
 類別在 Revit Adapter 專案（`src/BuildingRegulationReview.Revit/Documentation/`），是這一節唯一參考 Revit API 的程式。
@@ -1247,6 +1247,60 @@ A1 樣板留給側欄 248.14 mm，1:1 繪製、刻意不調比例的圖例量回
 是 `ReviewTableSectionTests`（`StyleKey`、六節有樣本第七節沒有）與 `LegendColumnLayoutTests`
 （樣式鍵到得了 `LegendLinePlacement`）。實機驗證列入
 [checklist](../../verification/checklist.md)。
+
+#### 6.2.25 檢討表接進 MCP 與面板（P4-T3R 第 5 步，2026-11-05）
+
+**沒有新路。** 面板與 MCP 走的還是 `FireReviewDocumentModel.TryProduce`／`Read` 同一段 use case
+（§6.2.10），這一步只做兩件事：把欄數設定開給兩邊，把七節的判定來源帶出去。
+
+**`source` 是這一步真正要解決的問題。** 七節裡有五節只印條文與
+`ReviewTableSections.ManualVerdictText`（「◎本案人工確認：________」）。代理原本只讀得到
+`existing.legends[].lineCount`，分不出哪一行是工具判定、哪一行是等人簽的空格，於是會從一張五節
+沒檢討的表回報「七節全部檢討完畢」（§6.2.21 末段指出的風險，規格 §5.2）。所以
+`FireReviewDocumentJson.ReviewTable` 逐節回傳 `source`／`sourceText`，並在 `_run` 另外回傳
+`applicability`（三態＋理由）與 `verdict`（含 `status`、`resultId`）。
+
+**同一個欄位名、兩種內容，用 `fromThisRun` 分。** `_run` 有這一趟算出來的 `ReviewLegendModel`，
+所以回得出適用性與結論；`_get_output` **不重算圖說**（它是讀回工具、標 R、不開交易），所以只回七節的
+固定部分（`ReviewTableSections.All`：節次、標題、法源、判定來源、圖式）並把 `fromThisRun` 標成
+`false`。**讀回工具刻意不自己推一次適用性**：那是某一次 run 的 evidence 決定的，在這裡重推等於對同一個
+問題給出第二個答案（AGENT.md §3）。兩種內容共用一個鍵，是為了讓代理不必記兩個欄位名，而
+`fromThisRun` 讓它分得出自己讀到的是哪一種。
+
+**條文本體不進 JSON。** 條文是常數、每張圖都一樣，二十幾段全印會把每趟才會變的兩個欄位
+（`applicability`、`verdict`）埋掉。回傳的是 `clauseCount` ＋ `clauseCitations`（款目名稱），
+條文逐字原文在 [`rules/compartment-review-table.md`](rules/compartment-review-table.md) §2.1 與
+`ReviewTableSections`。`lines`（這一節實際印出的行）照樣給，所以要逐字比對的代理還是拿得到。
+
+**摘要那一句寫在 Application。** `ReviewTableSection.SummaryText`
+（「一、面積區劃（工具判定）：本案適用；◎區劃面積 共 3 處，皆符合規定→OK」）是唯一一處決定這句話
+怎麼寫的地方，MCP 只把它當 `text` 帶出去——句子寫在 Adapter 裡就會變成對「這一節是誰判定的」的第二個
+答案。它與 `PrintedLines` 的兩點差別是刻意的：**一律**印適用性（省略「本案適用」會讀成條件沒測過），
+且不適用的節**不印**結論（理由同 §6.2.21）。結論有多列時只印第一列（`◎…→…` 那一行）再接
+`（另 N 列明細）`，明細本體在 `verdict` 陣列裡。
+
+**欄數設定開給兩邊**（§6.2.23 的 `DocumentationSettings.ReviewTableColumns`）：
+`AddDocumentSettingsSchema`／`DocumentSettings` 第十一個參數 `reviewTableColumns`（1～2，預設 2，
+範圍寫進 schema），`FireReviewDocumentJson.Settings` 回傳 `reviewTableColumns`，
+`DocumentationSettingsEditor` 多一個**下拉**（「雙欄（左一、二節）」／「單欄依序」）而不是數字框——
+這個設定只有兩個有意義的值，而每個值都是送審表的一種形狀，使用者不該去記哪個整數對哪一種。
+面板欄位因此從十個變十一個（Grid 從 5 列變 6 列，單線圖勾選框移到自己的一列）。
+
+**命名衝突決定不改名。** `Application.Documentation.ReviewTableSection`（送審表的一節）與
+`Application.Reviews.ReviewTableSection`（檢討結果表的檢討項目區塊）同名保留，同時 import 兩個
+命名空間的檔案用 `using` 別名（目前是 `FireReviewDocumentJson` 與兩個測試檔）。理由：
+Documentation 那一個有十個同字首的兄弟型別（`ReviewTableSymbol`、`ReviewTableClause`、
+`ReviewTableVerdict`、`ReviewTableApplicability`…），改一個會讓整族名稱不一致，改一族是上百處編輯
+換不到任何行為改變；Reviews 那一個則是 `ReviewTable` 自己的區塊，名字本來就對。別名的成本是每個
+受影響檔案一行。
+
+**可驗與不可驗。** `SummaryText` 在 `ReviewTableSectionTests` 有三項測試（判定來源與適用性、明細列
+計數、不適用的節沒有結論）。`FireReviewDocumentJson`、`FireReviewMcpTools`、
+`DocumentationSettingsEditor` 都在外掛專案（參考 Revit API 與 WPF），`Core.Tests` 參考不到，
+只能實機或經 MCP 驗證，列入 [checklist](../../verification/checklist.md) V-48。
+**注意**：`BuildingRegulationReview.sln` 不含外掛專案 `src/BuildingRegulationReview/`，
+`dotnet build BuildingRegulationReview.sln` 不會編到它，要另外
+`dotnet build src/BuildingRegulationReview/BuildingRegulationReview.csproj -c Release`。
 
 ### 6.3 待定
 

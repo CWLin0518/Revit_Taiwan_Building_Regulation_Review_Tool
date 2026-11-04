@@ -465,8 +465,8 @@ namespace BuildingRegulationReview.Mcp.FireReview
         private const int DocumentLineLimit = 20;
 
         /// <summary>
-        /// 圖說設定 as tool parameters: the same ten fields the panel's 圖說設定 panel holds, added to
-        /// whichever tool takes them so neither adapter offers a choice the other cannot make
+        /// 圖說設定 as tool parameters: the same eleven fields the panel's 圖說設定 panel holds, added
+        /// to whichever tool takes them so neither adapter offers a choice the other cannot make
         /// (原則 1). Returns the same object, for use inside <see cref="JsonSchema.Object"/>.
         /// </summary>
         /// <remarks>
@@ -516,6 +516,14 @@ namespace BuildingRegulationReview.Mcp.FireReview
                 "圖例每一列最多印幾行，超出的部分以「…（詳見檢討表）」代替。" +
                 "0（預設）表示不限行數、整段印完。",
                 0, DocumentationSettings.MaxRowLineLimit, DocumentationSettings.DefaultMaxRowLines);
+
+            properties["reviewTableColumns"] = JsonSchema.Integer(
+                "防火區劃檢討表印成幾欄。2（預設）是送審表本身的形狀：左欄一、二節，右欄三～七節；" +
+                "1 是一到七節依序排成一欄。圖例寬度上限是整張表的上限，兩欄各分到扣掉留白與欄距之後的一半，" +
+                "所以改欄數只改斷行，不會改變圖例佔掉的紙。一節永遠不會被切成兩欄，放不下時整節往下一欄流。",
+                DocumentationSettings.MinReviewTableColumns,
+                DocumentationSettings.MaxReviewTableColumns,
+                DocumentationSettings.DefaultReviewTableColumns);
 
             properties["paperWidthMm"] = JsonSchema.Number(
                 "排版用的紙張寬度（公釐）。圖框讀得出圖紙寬度與高度時以圖框量到的為準，" +
@@ -580,7 +588,11 @@ namespace BuildingRegulationReview.Mcp.FireReview
                         DocumentationSettings.MaxLegendWidthMm),
                     maxRowLines: arguments.OptionalInt(
                         "maxRowLines", DocumentationSettings.DefaultMaxRowLines,
-                        0, DocumentationSettings.MaxRowLineLimit));
+                        0, DocumentationSettings.MaxRowLineLimit),
+                    reviewTableColumns: arguments.OptionalInt(
+                        "reviewTableColumns", DocumentationSettings.DefaultReviewTableColumns,
+                        DocumentationSettings.MinReviewTableColumns,
+                        DocumentationSettings.MaxReviewTableColumns));
             }
             catch (ArgumentException exception)
             {
@@ -658,7 +670,10 @@ namespace BuildingRegulationReview.Mcp.FireReview
                 "檢討結果已過期時只能 dryRun；未完成或沒有檢討紀錄時兩者都不行，理由在 report.headline。" +
                 "placements 相當於面板的「排版預覽」：指定視埠中心位置，等於在預覽視窗裡把它拖到那裡。" +
                 "文字高度、圖框、圖例樣板等圖說設定與面板「圖說設定」同一組欄位，全部可省略（省略就是預設值）；" +
-                "可選的圖框與圖例樣板名稱見 fire_review_document_check 的 choices。";
+                "可選的圖框與圖例樣板名稱見 fire_review_document_check 的 choices。" +
+                "reviewTable 回傳檢討表七節逐節的判定來源（source：Automatic＝工具判定，Manual＝只印條文與" +
+                "人工確認欄位）、本案適用性（applicability：適用／不適用／資料不足，都帶理由）與結論行；" +
+                "**不要把 Manual 的節讀成工具判定過的結果**，那五節印的是等人簽的空格。";
 
             public override JsonObject InputSchema => JsonSchema.Object(AddDocumentSettingsSchema(new JsonObject
             {
@@ -727,6 +742,11 @@ namespace BuildingRegulationReview.Mcp.FireReview
                     ["relayout"] = mode == SheetLayoutMode.Relayout,
                     ["settings"] = FireReviewDocumentJson.Settings(settings),
                     ["report"] = FireReviewDocumentJson.Report(report, lineLimit, includeText: false),
+
+                    // 七節的判定來源、適用性與結論。`report` 給的是「這一趟做了什麼」，這裡給的是
+                    // 「表上印了什麼」——少了它，代理只讀得到圖例的行數，分不出哪一節是工具判定、
+                    // 哪一節是等人簽的空格（表格規格 §5.2）。
+                    ["reviewTable"] = FireReviewDocumentJson.ReviewTable(produced.Legend),
                     ["produced"] = FireReviewDocumentJson.Produced(produced)
                 };
 
@@ -814,6 +834,11 @@ namespace BuildingRegulationReview.Mcp.FireReview
                 "（圖號、名稱、圖框、每一個視埠的視圖與位置）與圖例視圖（名稱、行數、色塊數）。" +
                 "missingLegendUniqueIds 是記住了但已被刪除的圖例。" +
                 "用來確認 fire_review_document_run 或面板按鈕真的做了什麼、重跑是更新同一張圖紙而不是另建一張。" +
+                "另外回傳 reviewTable：防火區劃檢討表七節的節次、標題、法源與**判定來源**" +
+                "（source：Automatic＝工具判定，Manual＝只印條文與人工確認欄位），" +
+                "用來判讀圖例裡讀回的行分別屬於哪一節、哪幾節不是工具判定的結果。" +
+                "本工具不重算圖說，所以不回傳本案適用性與結論（fromThisRun=false）；" +
+                "要那兩項請用 fire_review_document_run（可先 dryRun）。" +
                 "不會修改模型，也不會重算圖說。";
 
             public override JsonObject InputSchema => JsonSchema.Object(new JsonObject
@@ -842,7 +867,12 @@ namespace BuildingRegulationReview.Mcp.FireReview
                 var result = new JsonObject
                 {
                     ["package"] = FireReviewJson.Package(package, FireReviewModel.LabelOf(document, package)),
-                    ["existing"] = existing
+                    ["existing"] = existing,
+
+                    // 七節的固定部分，含每一節是誰判定的。null＝這一趟沒有重算圖說，所以適用性與
+                    // 結論不在裡面（fromThisRun=false）——那兩項是某一次 run 的結果決定的，在讀回
+                    // 工具裡重推一次等於對同一個問題給出第二個答案（AGENT.md §3）。
+                    ["reviewTable"] = FireReviewDocumentJson.ReviewTable(null)
                 };
 
                 var sheet = readback.Existing;

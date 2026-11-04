@@ -11,9 +11,9 @@ using BuildingRegulationReview.Application.Reviews;
 namespace BuildingRegulationReview.Documentation
 {
     /// <summary>
-    /// 圖說設定 (spec 12.3「內容可由配置檔定義」): the ten <see cref="DocumentationSettings"/> fields
-    /// a user may set, as one collapsed <see cref="Expander"/> that any tool laying out a sheet can
-    /// drop into its window (DESIGN.md §4.1).
+    /// 圖說設定 (spec 12.3「內容可由配置檔定義」): the eleven <see cref="DocumentationSettings"/>
+    /// fields a user may set, as one collapsed <see cref="Expander"/> that any tool laying out a
+    /// sheet can drop into its window (DESIGN.md §4.1).
     /// </summary>
     /// <remarks>
     /// <para>
@@ -31,7 +31,7 @@ namespace BuildingRegulationReview.Documentation
     /// </para>
     /// <para>
     /// Collapsed by default because the defaults are the answer for most sheets and an open panel of
-    /// ten fields would push the verdict and the report off the top of the window.
+    /// eleven fields would push the verdict and the report off the top of the window.
     /// </para>
     /// </remarks>
     internal sealed class DocumentationSettingsEditor : Expander
@@ -89,6 +89,21 @@ namespace BuildingRegulationReview.Documentation
             ToolTip = "建立圖例視圖要套用的視圖樣板。只列出可以套用到本專案圖例的樣板。"
         };
 
+        /// <summary>
+        /// 檢討表欄數 as a dropdown rather than a number box: the setting has exactly two meaningful
+        /// values (<c>DocumentationSettings.MinReviewTableColumns</c> to <c>Max</c>), and each of them
+        /// is a named layout from the draft the format came from — a user choosing between
+        /// 「雙欄」 and 「單欄依序」 should not have to know which integer each one is.
+        /// </summary>
+        private readonly ComboBox _reviewTableColumns = new ComboBox
+        {
+            Margin = new Thickness(0, 0, 12, 6),
+            MinWidth = 140,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            ToolTip = "送審檢討表印成幾欄。「雙欄」是送審表本身的形狀：左欄一、二節，右欄三～七節。" +
+                "圖例寬度上限是整張表的上限，兩欄各分到一半，所以改欄數只改斷行，不會改變圖例佔掉的紙。"
+        };
+
         private readonly CheckBox _includeDiagram = new CheckBox
         {
             Content = "把區劃單線圖放上圖紙",
@@ -116,8 +131,20 @@ namespace BuildingRegulationReview.Documentation
             _fields.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             _fields.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             _fields.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            for (var row = 0; row < 5; row++)
+            for (var row = 0; row < 6; row++)
                 _fields.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            // 兩個命名的版面，不是兩個數字：使用者看到的是送審表的兩種形狀（表格規格 §6）。
+            _reviewTableColumns.Items.Add(new ComboBoxItem
+            {
+                Content = "雙欄（左一、二節）",
+                Tag = DocumentationSettings.DefaultReviewTableColumns
+            });
+            _reviewTableColumns.Items.Add(new ComboBoxItem
+            {
+                Content = "單欄依序",
+                Tag = DocumentationSettings.MinReviewTableColumns
+            });
 
             Place(0, 0, "文字高度（mm）", _textHeight);
             Place(0, 2, "面積小數位", _areaDecimals);
@@ -128,10 +155,11 @@ namespace BuildingRegulationReview.Documentation
             Place(3, 0, "紙張寬度（mm）", _paperWidth);
             Place(3, 2, "紙張高度（mm）", _paperHeight);
             Place(4, 0, "每列最多行數", _maxRowLines);
+            Place(4, 2, "檢討表欄數", _reviewTableColumns);
 
-            Grid.SetRow(_includeDiagram, 4);
-            Grid.SetColumn(_includeDiagram, 2);
-            Grid.SetColumnSpan(_includeDiagram, 2);
+            Grid.SetRow(_includeDiagram, 5);
+            Grid.SetColumn(_includeDiagram, 0);
+            Grid.SetColumnSpan(_includeDiagram, 4);
             _fields.Children.Add(_includeDiagram);
 
             var body = new StackPanel();
@@ -165,6 +193,7 @@ namespace BuildingRegulationReview.Documentation
                 : string.Empty;
             _maxRowLines.Text = settings.MaxRowLines.ToString(CultureInfo.InvariantCulture);
             _includeDiagram.IsChecked = settings.IncludeSingleLineDiagram;
+            SelectColumns(settings.ReviewTableColumns);
 
             Select(_titleBlock, settings.TitleBlockTypeName);
             Select(_legendTemplate, settings.LegendTemplateName);
@@ -280,7 +309,8 @@ namespace BuildingRegulationReview.Documentation
                     includeSingleLineDiagram: _includeDiagram.IsChecked == true,
                     sheetNumberPrefix: prefix,
                     legendMaxWidthMm: legendMaxWidthMm,
-                    maxRowLines: maxRowLines);
+                    maxRowLines: maxRowLines,
+                    reviewTableColumns: SelectedColumns());
                 return true;
             }
             catch (ArgumentException exception)
@@ -370,6 +400,30 @@ namespace BuildingRegulationReview.Documentation
         /// <summary>The selected name, or null for the 「left out」 item.</summary>
         private static string Selected(ComboBox box) =>
             (box.SelectedItem as ComboBoxItem)?.Tag as string;
+
+        /// <summary>
+        /// Selects the entry for a column count, falling back to the default rather than leaving the
+        /// dropdown blank: this setting has no 「left out」 state — the table is printed in some
+        /// number of columns whatever the user picked.
+        /// </summary>
+        private void SelectColumns(int columns)
+        {
+            for (var index = 0; index < _reviewTableColumns.Items.Count; index++)
+            {
+                if (_reviewTableColumns.Items[index] is ComboBoxItem item && (int)item.Tag == columns)
+                {
+                    _reviewTableColumns.SelectedIndex = index;
+                    return;
+                }
+            }
+
+            _reviewTableColumns.SelectedIndex = 0;
+        }
+
+        private int SelectedColumns() =>
+            (_reviewTableColumns.SelectedItem as ComboBoxItem)?.Tag is int columns
+                ? columns
+                : DocumentationSettings.DefaultReviewTableColumns;
 
         private static bool Number(
             TextBox box, string label, double min, double max, string unit, out double value, out string error)
