@@ -11,9 +11,10 @@ using BuildingRegulationReview.Domain.Rules.Expressions;
 namespace BuildingRegulationReview.Application.Documentation;
 
 /// <summary>
-/// Fills the four blocks of the legend (spec 12.2) from a run's summary: the 區劃面積 lines, the
-/// 構件類型與防火時效 table, what the colours on the plan mean, and the rule version, time and state
-/// the whole sheet rests on.
+/// Fills the 防火區劃檢討表 of one sheet from a run's summary: the seven sections of
+/// <c>rules/compartment-review-table.md</c> — statute, symbol, conclusion and applicability — and
+/// the three blocks that stay beside them (the 構件類型與防火時效 table, what the colours on the plan
+/// mean, and the rule version, time and state the whole sheet rests on).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -21,6 +22,14 @@ namespace BuildingRegulationReview.Application.Documentation;
 /// and every statistic is the <see cref="ReviewTable"/>'s own, every number and every sign is the
 /// summary row's — a legend that disagreed with the summary printed beside it on the same sheet
 /// would be the worst of the three places this could go wrong (AGENT.md 原則 4).
+/// </para>
+/// <para>
+/// Two of the seven sections carry the run's own verdict (<see cref="ReviewTableVerdict"/>); the
+/// other five print the statute and a blank for a person, and say so through
+/// <see cref="ReviewTableSectionSource"/>. This build adds no review rule — 「本次範圍：只做格式」
+/// (table spec §1) — so the only new decision it takes is which sections reach this case, and where
+/// the run's facts do not settle that it says 資料不足 with what is missing
+/// (<see cref="ReviewTableApplicabilityRules"/>).
 /// </para>
 /// <para>
 /// The 構件防火時效 block folds by Type and never by instance, which spec 11.5 item 7 asks for in so
@@ -73,25 +82,61 @@ public static class ReviewLegend
         if (markup is not null && markup.RunId != summary.RunId)
             throw new ArgumentException("The markup plan was built for another run.", nameof(markup));
 
-        return new ReviewLegendModel(new[]
-        {
-            new LegendBlock(LegendBlockKind.ZoneAreaSummary, AreaRows(summary)),
-            new LegendBlock(LegendBlockKind.FireResistanceByType, TypeRows(summary)),
-            new LegendBlock(LegendBlockKind.ColorKey, ColorRows(summary, zones, markup)),
-            new LegendBlock(LegendBlockKind.RunStamp, StampRows(summary))
-        });
+        return new ReviewLegendModel(
+            Sections(summary),
+            new[]
+            {
+                new LegendBlock(LegendBlockKind.FireResistanceByType, TypeRows(summary)),
+                new LegendBlock(LegendBlockKind.ColorKey, ColorRows(summary, zones, markup)),
+                new LegendBlock(LegendBlockKind.RunStamp, StampRows(summary))
+            });
     }
 
     /// <summary>
-    /// The 區劃面積 lines of spec 12.1, with the 第79條之1 exemptions after them. The exemption is the
-    /// one exception to the number above it and carries the same Areas (第79條之1文件 §7.1), so a
-    /// block that printed the limit but not the exemption would show a 不適用 區劃 with nothing to
-    /// say why — and each line names its own clause, which is what tells the two apart.
+    /// The seven sections. The first two carry the run's conclusion; the rest print the statute and
+    /// 「◎本案人工確認：________」 (table spec §5.2), and all seven print whether they reach this case.
     /// </summary>
-    private static IEnumerable<LegendRow> AreaRows(ReviewSummary summary) =>
-        summary.Section(ReviewCheckTypes.CompartmentArea).Rows
-            .Concat(summary.Section(ReviewCheckTypes.AreaExemption).Rows)
-            .Select(LegendRow.FromSummary);
+    /// <remarks>
+    /// The first section sums up 區劃面積 and the 第79條之1 exemptions together. The exemption is the
+    /// one exception to the very limit the first check measured and carries the same Areas
+    /// (第79條之1文件 §7.1), so a section that printed the limit but not the exemption would show a
+    /// 不適用 區劃 with nothing to say why.
+    /// </remarks>
+    private static IEnumerable<ReviewTableSection> Sections(ReviewSummary summary)
+    {
+        var applicability = ReviewTableApplicabilityRules.Derive(summary);
+
+        foreach (var definition in ReviewTableSections.All)
+        {
+            var applies = applicability[definition.Kind];
+
+            yield return definition.Source == ReviewTableSectionSource.Manual
+                ? ReviewTableSection.Manual(definition.Kind, applies)
+                : new ReviewTableSection(definition.Kind, applies, Verdict(summary, definition.Kind));
+        }
+    }
+
+    /// <summary>
+    /// What an automatic section concludes, summed up from the summary blocks that article decided
+    /// (<see cref="ReviewTableVerdict"/>). Nothing is re-judged: the blocks are the run's.
+    /// </summary>
+    private static IReadOnlyList<LegendRow> Verdict(ReviewSummary summary, ReviewTableSectionKind kind) => kind switch
+    {
+        ReviewTableSectionKind.CompartmentArea => ReviewTableVerdict.Of(
+            AreaSubject,
+            summary.Section(ReviewCheckTypes.CompartmentArea),
+            summary.Section(ReviewCheckTypes.AreaExemption)),
+        ReviewTableSectionKind.VerticalShaft => ReviewTableVerdict.Of(
+            ShaftSubject,
+            summary.Section(ReviewCheckTypes.VerticalCompartment)),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "只有前兩節由本工具判定（檢討表規格 §3.2）。")
+    };
+
+    /// <summary>What the first section's conclusion says it counted.</summary>
+    public const string AreaSubject = "區劃面積";
+
+    /// <summary>What the second section's conclusion says it counted.</summary>
+    public const string ShaftSubject = "垂直區劃之防火設備";
 
     /// <summary>
     /// One line per 類別 and Type of the 構件防火時效 row, taken from the table's own Type grouping

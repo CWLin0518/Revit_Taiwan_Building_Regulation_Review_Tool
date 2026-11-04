@@ -54,7 +54,10 @@ public sealed class LegendContent
     public static readonly LegendContent Empty =
         new LegendContent(Array.Empty<string>(), Array.Empty<ZoneColor>());
 
-    /// <summary>The printed lines, in reading order: each block's title followed by its lines.</summary>
+    /// <summary>
+    /// The printed lines, in reading order: the seven sections of the 檢討表, then each block's title
+    /// followed by its lines.
+    /// </summary>
     public IReadOnlyList<string> Lines { get; }
 
     /// <summary>
@@ -69,20 +72,35 @@ public sealed class LegendContent
     public bool IsEmpty => Lines.Count == 0 && Swatches.Count == 0;
 
     /// <summary>
-    /// What this run's legend says. A block with no rows contributes its title and its
-    /// <see cref="LegendBlock.EmptyText"/>, exactly as <see cref="LegendBlock.Lines"/> prints it:
-    /// the notice is part of the content, and a legend that lost it would read as a block nobody
-    /// looked at.
+    /// What this run's table and legend say, in the order they are printed: the seven sections
+    /// (<see cref="ReviewTableSection.Lines"/>) and then the blocks. A block with no rows contributes
+    /// its title and its <see cref="LegendBlock.EmptyText"/>, exactly as
+    /// <see cref="LegendBlock.Lines"/> prints it: the notice is part of the content, and a legend
+    /// that lost it would read as a block nobody looked at.
     /// </summary>
+    /// <remarks>
+    /// The statute the sections quote is part of the content too, even though it is the same on every
+    /// sheet. The comparison exists to tell a legend that already says the right thing from one that
+    /// has to be rewritten, and a table whose statute was edited or replaced by hand has to come out
+    /// as a change.
+    /// </remarks>
     public static LegendContent From(ReviewLegendModel legend)
     {
         if (legend is null) throw new ArgumentNullException(nameof(legend));
 
-        var lines = legend.Blocks.SelectMany(block => new[] { block.Title }.Concat(block.Lines));
-        var swatches = legend.Blocks
-            .SelectMany(block => block.Rows)
-            .Where(row => row.Color.HasValue)
-            .Select(row => row.Color!.Value);
+        var lines = legend.Sections.SelectMany(section => section.Lines)
+            .Concat(legend.Blocks.SelectMany(block => new[] { block.Title }.Concat(block.Lines)));
+
+        // In the order they are drawn: each section's symbol sample and conclusion swatches first,
+        // then the blocks' rows (ReviewLegendModel.Draw lays the sections out before the blocks).
+        var swatches = legend.Sections
+            .SelectMany(section => section.PrintedLines)
+            .Where(line => line.Color.HasValue)
+            .Select(line => line.Color!.Value)
+            .Concat(legend.Blocks
+                .SelectMany(block => block.Rows)
+                .Where(row => row.Color.HasValue)
+                .Select(row => row.Color!.Value));
 
         return Of(lines, swatches);
     }

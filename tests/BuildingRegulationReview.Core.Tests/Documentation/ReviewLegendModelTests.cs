@@ -17,19 +17,56 @@ public class ReviewLegendModelTests
     private static ReviewLegendModel Legend(params LegendBlock[] blocks) => new ReviewLegendModel(blocks);
 
     [Fact]
-    public void AllFourBlocksArePresentInTheOrderTheClauseListsThem()
+    public void AllThreeBlocksArePresentInTheOrderTheClauseListsThem()
     {
         var legend = Legend(new LegendBlock(LegendBlockKind.RunStamp, new[] { new LegendRow("規則集版本", "1.3.0") }));
 
         Assert.Equal(
             new[]
             {
-                LegendBlockKind.ZoneAreaSummary,
                 LegendBlockKind.FireResistanceByType,
                 LegendBlockKind.ColorKey,
                 LegendBlockKind.RunStamp
             },
             legend.Blocks.Select(block => block.Kind));
+    }
+
+    [Fact]
+    public void AllSevenSectionsArePresentInPrintingOrderEvenWhenNoneWasHandedIn()
+    {
+        var legend = Legend();
+
+        // 節次永遠印七節 (table spec §3.3): a section that disappeared would read as a section nobody
+        // looked at, and a legend built from blocks alone has to say so rather than show six.
+        Assert.Equal(ReviewTableSections.Count, legend.Sections.Count);
+        Assert.Equal(
+            Enumerable.Range(1, ReviewTableSections.Count),
+            legend.Sections.Select(section => section.Ordinal));
+        Assert.All(legend.Sections, section => Assert.Equal(
+            ReviewTableApplicabilityKind.Undetermined,
+            section.Applicability.Kind));
+        Assert.All(legend.Sections, section => Assert.Contains(
+            ReviewTableSection.NotProducedReason,
+            section.Applicability.Text));
+
+        // 不適用／資料不足 的節不印結論行 (table spec §3.1): the statute is printed, the blank is not.
+        Assert.All(legend.Sections, section => Assert.DoesNotContain(
+            ReviewTableSections.ManualVerdictText,
+            string.Join("\n", section.Lines)));
+    }
+
+    [Fact]
+    public void TheSameSectionCannotBeHandedInTwice()
+    {
+        var applies = ReviewTableApplicability.Applicable();
+
+        Assert.Throws<ArgumentException>(() => new ReviewLegendModel(
+            new[]
+            {
+                ReviewTableSection.Manual(ReviewTableSectionKind.ElevatorShaft, applies),
+                ReviewTableSection.Manual(ReviewTableSectionKind.ElevatorShaft, applies)
+            },
+            null));
     }
 
     [Fact]
@@ -111,10 +148,15 @@ public class ReviewLegendModelTests
     [Fact]
     public void TheSlotTheLegendAsksForGrowsWithItsContent()
     {
-        var small = Legend(new LegendBlock(LegendBlockKind.ZoneAreaSummary, new[] { new LegendRow("甲區", "符合") }));
+        var small = Legend(new LegendBlock(LegendBlockKind.FireResistanceByType, new[] { new LegendRow("甲區", "符合") }));
+
+        // Wider than the widest statute the seven sections quote, because with no width limit the
+        // statute is what sets the legend's width on every sheet — only a row longer than it can
+        // make the width grow at all.
+        var wide = string.Concat(Enumerable.Repeat("1,480.00 ㎡ ≦ 1,500.00 ㎡ — 符合（第79條第1項）", 20));
         var big = Legend(new LegendBlock(
-            LegendBlockKind.ZoneAreaSummary,
-            Enumerable.Range(1, 20).Select(i => new LegendRow("區劃 " + i, "1,480.00 ㎡ ≦ 1,500.00 ㎡ — 符合（第79條第1項）"))));
+            LegendBlockKind.FireResistanceByType,
+            Enumerable.Range(1, 20).Select(i => new LegendRow("區劃 " + i, wide))));
 
         var smallSlot = small.SlotRequest("legend", 2.5);
         var bigSlot = big.SlotRequest("legend", 2.5);
@@ -128,7 +170,7 @@ public class ReviewLegendModelTests
     [Fact]
     public void TallerTextNeedsMorePaper()
     {
-        var legend = Legend(new LegendBlock(LegendBlockKind.ZoneAreaSummary, new[] { new LegendRow("甲區", "符合") }));
+        var legend = Legend(new LegendBlock(LegendBlockKind.FireResistanceByType, new[] { new LegendRow("甲區", "符合") }));
 
         var small = legend.SlotRequest("legend", 2.0);
         var large = legend.SlotRequest("legend", 5.0);
@@ -138,12 +180,13 @@ public class ReviewLegendModelTests
     }
 
     [Fact]
-    public void AnEmptyLegendStillAsksForEnoughPaperToPrintItsFourNotices()
+    public void AnEmptyLegendStillAsksForEnoughPaperToPrintItsNotices()
     {
         var slot = Legend().SlotRequest("legend", 2.5);
 
-        // One title and one notice per block: eight lines, not nothing.
-        Assert.True(slot.MinHeightMm > 8 * 2.5);
+        // One title and one notice per block, and the seven sections' statutes above them — never
+        // nothing.
+        Assert.True(slot.MinHeightMm > 6 * 2.5);
         Assert.True(slot.MinWidthMm > 0);
     }
 
@@ -174,7 +217,7 @@ public class ReviewLegendModelTests
     public void TheLegendCanBeArrangedOnASheetWithThePlan()
     {
         var legend = Legend(new LegendBlock(
-            LegendBlockKind.ZoneAreaSummary,
+            LegendBlockKind.FireResistanceByType,
             Enumerable.Range(1, 6).Select(i => new LegendRow("區劃 " + i, "1,480.00 ㎡ ≦ 1,500.00 ㎡ — 符合（第79條）"))));
         var settings = DocumentationSettings.Default;
 
@@ -194,7 +237,7 @@ public class ReviewLegendModelTests
 
     /// <summary>A legend holding one 第79條之4-shaped reason: one sentence of several hundred 全形 characters.</summary>
     private static ReviewLegendModel WithLongReason() => Legend(new LegendBlock(
-        LegendBlockKind.ZoneAreaSummary,
+        LegendBlockKind.FireResistanceByType,
         new[]
         {
             new LegendRow(
@@ -235,7 +278,7 @@ public class ReviewLegendModelTests
         // A coloured row, because the swatch column is only reserved when something has a colour and
         // it is what takes the width past the limit.
         var legend = Legend(new LegendBlock(
-            LegendBlockKind.ZoneAreaSummary,
+            LegendBlockKind.FireResistanceByType,
             new[]
             {
                 new LegendRow(
@@ -274,7 +317,8 @@ public class ReviewLegendModelTests
         var drawing = legend.Draw(2.5, maxWidthMm: 200, maxRowLines: 3);
 
         var summary = drawing.Lines
-            .SkipWhile(line => line.IsTitle)
+            .SkipWhile(line => line.Text != LegendBlockKindText.Title(LegendBlockKind.FireResistanceByType))
+            .Skip(1)
             .TakeWhile(line => !line.IsTitle)
             .ToList();
 
@@ -289,8 +333,9 @@ public class ReviewLegendModelTests
 
         var drawing = legend.Draw(2.5, maxWidthMm: 200, maxRowLines: 1);
 
-        // Every one of the four blocks still names itself, whatever the cap on its rows.
-        Assert.Equal(4, drawing.Lines.Count(line => line.IsTitle));
+        // Every one of the seven sections and the three blocks still names itself, whatever the cap
+        // on its rows.
+        Assert.Equal(ReviewTableSections.Count + 3, drawing.Lines.Count(line => line.IsTitle));
         Assert.DoesNotContain(
             drawing.Lines.Where(line => line.IsTitle),
             line => line.Text.EndsWith(LegendTextMetrics.Continuation, StringComparison.Ordinal));

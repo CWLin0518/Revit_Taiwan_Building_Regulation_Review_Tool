@@ -15,9 +15,11 @@ using Model = BuildingRegulationReview.Core.Tests.Reviews.ReviewRunValidityTests
 namespace BuildingRegulationReview.Core.Tests.Documentation;
 
 /// <summary>
-/// P4-T03 / spec 12.2: the legend's four blocks — the 區劃面積 summary, the Type-to-防火時效 table
-/// (spec 11.5 item 7「按 Type 彙總，不為每個 Instance 重複列出」), what the colours on the plan mean,
-/// and the rule version, time and state the sheet rests on (spec 12.4).
+/// P4-T03 / P4-T3R / spec 12.2: what <see cref="ReviewLegend.Build"/> puts on the sheet — the seven
+/// sections of the 送審檢討表 (their conclusions summed up from the run, 檢討表規格 §5.1) and the
+/// three blocks beside them: the Type-to-防火時效 table (spec 11.5 item 7「按 Type 彙總，不為每個
+/// Instance 重複列出」), what the colours on the plan mean, and the rule version, time and state the
+/// sheet rests on (spec 12.4).
 /// </summary>
 public sealed class ReviewLegendTests
 {
@@ -132,31 +134,77 @@ public sealed class ReviewLegendTests
     private static WrittenZoneArea Zone(Guid zoneId, string name, string hex) =>
         new WrittenZoneArea(zoneId, name, ZoneColor.FromHex(hex), null, null);
 
-    // --- 區劃面積檢討摘要 ---------------------------------------------------------------------------
+    private static IReadOnlyList<LegendRow> Verdict(ReviewLegendModel legend, ReviewTableSectionKind kind) =>
+        legend.Section(kind).Verdict;
+
+    // --- 一、面積區劃（檢討表規格 §5.1）-------------------------------------------------------------
 
     [Fact]
-    public void The_area_block_prints_the_clause_12_1_line()
+    public void The_first_section_sums_up_the_area_results_and_lists_nothing_when_they_all_pass()
     {
         var legend = Legend(AreaResult());
 
-        Assert.Equal(
-            "A 區：1,480.00 ㎡ ≦ 1,500.00 ㎡ — 符合（建築技術規則建築設計施工編第79條第1項）",
-            Assert.Single(Rows(legend, LegendBlockKind.ZoneAreaSummary)).Text);
+        // 全數符合: one 「◎…→OK」 line and no detail under it — a 送審 table does not list 區劃 a
+        // reader has nothing to do about (table spec §5.1).
+        var row = Assert.Single(Verdict(legend, ReviewTableSectionKind.CompartmentArea));
+        Assert.Equal(ReviewStatus.Pass, row.Status);
+        Assert.StartsWith(ReviewTableVerdict.Mark, row.Text);
+        Assert.EndsWith(ReviewTableVerdict.Arrow + ReviewTableVerdict.PassVerdict, row.Text);
+        Assert.Contains(ReviewLegend.AreaSubject, row.Text);
+    }
+
+    [Fact]
+    public void A_failing_area_is_counted_in_the_conclusion_and_listed_under_it()
+    {
+        var legend = Legend(
+            AreaResult(),
+            AreaResult(ReviewStatus.Fail, 1620, 1500, ZoneB));
+
+        var rows = Verdict(legend, ReviewTableSectionKind.CompartmentArea);
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(ReviewStatus.Fail, rows[0].Status);
+        Assert.Contains("共 2 處，其中 1 處未符合", rows[0].Text);
+        Assert.EndsWith(ReviewTableVerdict.Arrow + "未符合", rows[0].Text);
+
+        // 「逐列列出未符合的區劃」: the failing line is the summary's own, so it carries the 區劃, the
+        // numbers, the clause and the result the 檢討表 is traced by.
+        Assert.Contains("B 區", rows[1].Text);
+        Assert.Equal(ReviewStatus.Fail, rows[1].Status);
+        Assert.NotNull(rows[1].ResultId);
+    }
+
+    [Fact]
+    public void Insufficient_data_is_never_printed_as_a_pass()
+    {
+        var legend = Legend(
+            AreaResult(),
+            Result(ReviewCheckTypes.CompartmentArea, ReviewStatus.InsufficientData, null, null, null,
+                "建築技術規則建築設計施工編第79條第1項", "區劃用途未填", zoneId: ZoneB));
+
+        var rows = Verdict(legend, ReviewTableSectionKind.CompartmentArea);
+        Assert.Contains("1 處待確認", rows[0].Text);
+        Assert.Equal(ReviewStatus.InsufficientData, rows[0].Status);
+        Assert.DoesNotContain(ReviewTableVerdict.PassVerdict, rows[0].Text);
+        Assert.Contains("區劃用途未填", string.Join("\n", rows.Select(row => row.Text)));
     }
 
     /// <summary>
-    /// 第79條之1 is the one exception to the number above it, so it is printed under it: a 區劃 whose
+    /// 第79條之1 is the one exception to the number above it, so it is summed up with it: a 區劃 whose
     /// area row reads 不適用 with no exemption line beside it says nothing about why.
     /// </summary>
     [Fact]
-    public void The_exemption_of_article_79_1_is_printed_under_the_area_it_excepts()
+    public void The_exemption_of_article_79_1_is_summed_up_with_the_area_it_excepts()
     {
         var legend = Legend(AreaResult(ReviewStatus.NotApplicable), ExemptionResult());
 
-        var rows = Rows(legend, LegendBlockKind.ZoneAreaSummary);
-        Assert.Equal(2, rows.Count);
-        Assert.Contains("第79條第1項", rows[0].Text);
-        Assert.Contains("第79條之1第1項", rows[1].Text);
+        var rows = Verdict(legend, ReviewTableSectionKind.CompartmentArea);
+        var conclusion = rows[0].Text;
+
+        // Two results, both 不適用: the section was reviewed and nothing in it had to meet the limit.
+        // That is a finding of its own and it is not a pass.
+        Assert.Contains("共 2 處", conclusion);
+        Assert.Equal(ReviewStatus.NotApplicable, rows[0].Status);
+        Assert.DoesNotContain(ReviewTableVerdict.PassVerdict, conclusion);
     }
 
     [Fact]
@@ -164,7 +212,6 @@ public sealed class ReviewLegendTests
     {
         var legend = Legend();
 
-        Assert.True(legend.Block(LegendBlockKind.ZoneAreaSummary).IsEmpty);
         Assert.True(legend.Block(LegendBlockKind.FireResistanceByType).IsEmpty);
         Assert.True(legend.Block(LegendBlockKind.ColorKey).IsEmpty);
         Assert.Equal(new[] { "本工作包沒有構件防火時效檢討結果。" }, legend.Block(LegendBlockKind.FireResistanceByType).Lines);
@@ -546,7 +593,11 @@ public sealed class ReviewLegendTests
             .SlotRequest("legend", DocumentationSettings.DefaultTextHeightMm);
 
         Assert.True(filled.MinHeightMm > empty.MinHeightMm);
-        Assert.True(filled.MinWidthMm > empty.MinWidthMm);
+
+        // The width does not grow with the results, and that is the submitted table's own shape: the
+        // seven sections quote the statute verbatim on every sheet, and no conclusion line is longer
+        // than the longest of those clauses, so the statute is what the column is sized to.
+        Assert.Equal(empty.MinWidthMm, filled.MinWidthMm, 9);
         Assert.Equal(SheetSlotKind.Legend, filled.Kind);
     }
 }

@@ -30,7 +30,7 @@ public class LegendDrawingTests
         .ToArray();
 
     private static ReviewLegendModel Typical() => Legend(
-        new LegendBlock(LegendBlockKind.ZoneAreaSummary, new[]
+        new LegendBlock(LegendBlockKind.FireResistanceByType, new[]
         {
             new LegendRow("甲區", "1,480.00 ㎡ ≦ 1,500.00 ㎡"),
             new LegendRow("乙區", "1,620.00 ㎡ > 1,500.00 ㎡")
@@ -73,11 +73,14 @@ public class LegendDrawingTests
     {
         var drawing = Legend().Draw(TextHeightMm);
 
+        // The seven sections of the 檢討表 are printed first; the blocks follow them.
+        var blocks = drawing.Lines
+            .SkipWhile(line => line.Text != LegendBlockKindText.Title(LegendBlockKind.FireResistanceByType))
+            .ToList();
+
         Assert.Equal(
             new[]
             {
-                "防火區劃面積檢討摘要",
-                "本工作包沒有區劃面積檢討結果。",
                 "構件類型與防火時效對照",
                 "本工作包沒有構件防火時效檢討結果。",
                 "圖面顏色與狀態說明",
@@ -85,11 +88,45 @@ public class LegendDrawingTests
                 "檢討依據與執行紀錄",
                 "沒有檢討紀錄。"
             },
-            drawing.Lines.Select(line => line.Text));
+            blocks.Select(line => line.Text));
 
         Assert.Equal(
-            new[] { true, false, true, false, true, false, true, false },
-            drawing.Lines.Select(line => line.IsTitle));
+            new[] { true, false, true, false, true, false },
+            blocks.Select(line => line.IsTitle));
+    }
+
+    [Fact]
+    public void TheSevenSectionsAreDrawnBeforeTheBlocksEachUnderItsOwnHeading()
+    {
+        var drawing = Legend().Draw(TextHeightMm);
+
+        var headings = drawing.Lines.Where(line => line.IsTitle).Select(line => line.Text).ToList();
+
+        // 一、面積區劃［…］ … 七、免設排煙設備規定［…］, then the three block titles. A section that
+        // slipped below a block, or a heading drawn as a body line, would leave the statute reading
+        // as part of whatever came before it.
+        Assert.Equal(
+            ReviewTableSections.All.Select(definition => definition.HeadingText)
+                .Concat(new[]
+                {
+                    LegendBlockKindText.Title(LegendBlockKind.FireResistanceByType),
+                    LegendBlockKindText.Title(LegendBlockKind.ColorKey),
+                    LegendBlockKindText.Title(LegendBlockKind.RunStamp)
+                }),
+            headings);
+    }
+
+    [Fact]
+    public void AStatuteIsWrappedAsFarAsItNeedsAndNeverShortened()
+    {
+        // 「不縮字、不截斷條文」 (table spec §6): MaxRowLines caps a conclusion, never the statute.
+        var drawing = Legend().Draw(TextHeightMm, maxWidthMm: 120, maxRowLines: 1);
+
+        var statute = ReviewTableSections.Definition(ReviewTableSectionKind.CompartmentArea).Clauses[0];
+        var printed = string.Concat(drawing.Lines.Select(line => line.Text));
+
+        Assert.DoesNotContain(LegendTextMetrics.Continuation, printed);
+        Assert.Contains(statute.Text, printed);
     }
 
     [Fact]
@@ -169,8 +206,8 @@ public class LegendDrawingTests
     [Fact]
     public void ALegendWithNoColoursAtAllReservesNoSwatchColumn()
     {
-        var text = Legend(new LegendBlock(LegendBlockKind.ZoneAreaSummary, new[] { new LegendRow("甲區", "1,480.00 ㎡") }));
-        var coloured = Legend(new LegendBlock(LegendBlockKind.ZoneAreaSummary, new[] { new LegendRow("甲區", "1,480.00 ㎡", Red) }));
+        var text = Legend(new LegendBlock(LegendBlockKind.FireResistanceByType, new[] { new LegendRow("甲區", "1,480.00 ㎡") }));
+        var coloured = Legend(new LegendBlock(LegendBlockKind.FireResistanceByType, new[] { new LegendRow("甲區", "1,480.00 ㎡", Red) }));
 
         var withoutSwatches = text.Draw(TextHeightMm);
         var withSwatches = coloured.Draw(TextHeightMm);

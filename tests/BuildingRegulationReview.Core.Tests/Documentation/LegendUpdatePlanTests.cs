@@ -24,7 +24,7 @@ public sealed class LegendUpdatePlanTests
 
     private static ReviewLegendModel Legend(ZoneColor? swatch = null) => new ReviewLegendModel(new[]
     {
-        new LegendBlock(LegendBlockKind.ZoneAreaSummary, new[]
+        new LegendBlock(LegendBlockKind.FireResistanceByType, new[]
         {
             new LegendRow("甲區", "1,480.00 ㎡ ≦ 1,500.00 ㎡ — 符合（第 79 條）")
         }),
@@ -150,7 +150,7 @@ public sealed class LegendUpdatePlanTests
         // comes out Unchanged — it rewrites the same legend for ever.
         var legend = new ReviewLegendModel(new[]
         {
-            new LegendBlock(LegendBlockKind.ZoneAreaSummary, new[]
+            new LegendBlock(LegendBlockKind.FireResistanceByType, new[]
             {
                 new LegendRow("甲區", "人工判定：\n現場已另設防火牆\r\n（附照片）")
             })
@@ -165,17 +165,20 @@ public sealed class LegendUpdatePlanTests
         Assert.Equal(LegendChange.Unchanged, Assert.Single(plan.Steps).Change);
         Assert.True(LegendContent.From(legend).SameAs(asRead));
 
-        // CRLF leaves no empty line behind, so the two sides hold the very same lines. (The blocks
-        // this legend has no rows for follow, each with its own empty-block notice.)
+        // CRLF leaves no empty line behind, so the two sides hold the very same lines. (The seven
+        // sections of the 檢討表 are printed first, and the blocks this legend has no rows for
+        // follow, each with its own empty-block notice.)
         Assert.Equal(
             new[]
             {
-                LegendBlockKindText.Title(LegendBlockKind.ZoneAreaSummary),
+                LegendBlockKindText.Title(LegendBlockKind.FireResistanceByType),
                 "甲區：人工判定：",
                 "現場已另設防火牆",
                 "（附照片）"
             },
-            LegendContent.From(legend).Lines.Take(4));
+            LegendContent.From(legend).Lines
+                .SkipWhile(line => line != LegendBlockKindText.Title(LegendBlockKind.FireResistanceByType))
+                .Take(4));
     }
 
     [Fact]
@@ -428,12 +431,20 @@ public sealed class LegendUpdatePlanTests
     {
         var content = ContentOf(Legend());
 
-        // All four blocks are always printed (spec 12.2); the two with no rows print their notice,
-        // and a legend that lost it would read as a block nobody looked at.
+        // All seven sections and all three blocks are always printed (table spec §3.3); a block with
+        // no rows prints its notice, and a legend that lost it would read as a block nobody looked at.
         Assert.Contains("構件類型與防火時效對照", content.Lines);
-        Assert.Contains("本工作包沒有構件防火時效檢討結果。", content.Lines);
         Assert.Contains("沒有檢討紀錄。", content.Lines);
         Assert.Equal(Red, Assert.Single(content.Swatches));
+
+        // The statute is content too: a table whose clause was edited by hand has to come out as a
+        // change rather than as 「已經是這樣了」.
+        Assert.Equal(
+            ReviewTableSections.All.First().HeadingText,
+            content.Lines[0]);
+        Assert.Contains(
+            ReviewTableSections.Definition(ReviewTableSectionKind.VerticalShaft).Clauses[0].Text,
+            content.Lines);
     }
 
     [Fact]

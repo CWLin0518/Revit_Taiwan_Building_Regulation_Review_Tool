@@ -8,12 +8,18 @@ using BuildingRegulationReview.Domain.Reviews;
 
 namespace BuildingRegulationReview.Application.Documentation;
 
-/// <summary>The four things the legend has to say (spec 12.2), in the order it says them.</summary>
+/// <summary>
+/// What the legend still has to say beside the seven sections of the 檢討表
+/// (<c>rules/compartment-review-table.md</c> §7), in the order it says them.
+/// </summary>
+/// <remarks>
+/// 區劃面積檢討摘要 used to be a block of its own. It is now the first section's conclusion
+/// (<see cref="ReviewTableSectionKind.CompartmentArea"/>, table spec §5.1): the submitted table
+/// prints the 第79條 area verdict under the article it was judged by, and a sheet carrying both
+/// would state the same verdict twice in two different shapes.
+/// </remarks>
 public enum LegendBlockKind
 {
-    /// <summary>區劃面積檢討摘要 — the <see cref="ReviewSummaryRow"/> lines of spec 12.1.</summary>
-    ZoneAreaSummary,
-
     /// <summary>牆／樓板／柱／梁 Type 與防火時效對照.</summary>
     FireResistanceByType,
 
@@ -28,7 +34,6 @@ public static class LegendBlockKindText
 {
     public static string Title(LegendBlockKind kind) => kind switch
     {
-        LegendBlockKind.ZoneAreaSummary => "防火區劃面積檢討摘要",
         LegendBlockKind.FireResistanceByType => "構件類型與防火時效對照",
         LegendBlockKind.ColorKey => "圖面顏色與狀態說明",
         LegendBlockKind.RunStamp => "檢討依據與執行紀錄",
@@ -41,7 +46,6 @@ public static class LegendBlockKindText
     /// </summary>
     public static string EmptyText(LegendBlockKind kind) => kind switch
     {
-        LegendBlockKind.ZoneAreaSummary => "本工作包沒有區劃面積檢討結果。",
         LegendBlockKind.FireResistanceByType => "本工作包沒有構件防火時效檢討結果。",
         LegendBlockKind.ColorKey => "本圖沒有以顏色標示的項目。",
         LegendBlockKind.RunStamp => "沒有檢討紀錄。",
@@ -107,7 +111,7 @@ public sealed class LegendRow
     }
 }
 
-/// <summary>One of the four parts of the legend (spec 12.2), with the lines it prints.</summary>
+/// <summary>One of the three remaining legend blocks (table spec §7), with the lines it prints.</summary>
 public sealed class LegendBlock
 {
     public LegendBlock(LegendBlockKind kind, IEnumerable<LegendRow>? rows = null, string? title = null)
@@ -143,14 +147,15 @@ public sealed class LegendBlock
 }
 
 /// <summary>
-/// The whole legend of one sheet (spec 12.2), and how much paper it needs
-/// (<see cref="SlotRequest"/>) so the layout can be arranged before anything is drawn.
+/// The whole 防火區劃檢討表 of one sheet — the seven sections of
+/// <c>rules/compartment-review-table.md</c> followed by the three legend blocks — and how much paper
+/// it needs (<see cref="SlotRequest"/>) so the layout can be arranged before anything is drawn.
 /// </summary>
 /// <remarks>
 /// <para>
-/// All four blocks are always present. A legend that printed only the blocks with something in them
-/// would leave a reader to guess whether 構件防火時效 was fine or was never looked at — the one thing
-/// spec 18 item 5 says a drawing must never do.
+/// All seven sections and all three blocks are always present. A table that printed only the
+/// sections with something in them would leave a reader to guess whether 豎道區劃 was fine or was
+/// never looked at — the one thing spec 18 item 5 says a drawing must never do (table spec §3.3).
 /// </para>
 /// <para>
 /// The size estimate is deliberately crude and deliberately here: crude because the real width of a
@@ -168,8 +173,26 @@ public sealed class ReviewLegendModel
     /// <summary>The colour swatch's side, as a multiple of the text height.</summary>
     private const double SwatchFactor = 2.2;
 
+    /// <summary>A legend of blocks alone, with the seven sections left to say they were not produced.</summary>
     public ReviewLegendModel(IEnumerable<LegendBlock>? blocks)
+        : this(null, blocks)
     {
+    }
+
+    public ReviewLegendModel(IEnumerable<ReviewTableSection>? sections, IEnumerable<LegendBlock>? blocks)
+    {
+        var givenSections = (sections ?? Array.Empty<ReviewTableSection>())
+            .Where(section => section is not null).ToList();
+        if (givenSections.Select(section => section.Kind).Distinct().Count() != givenSections.Count)
+            throw new ArgumentException("檢討表的每一節只能有一份。", nameof(sections));
+
+        // A section that was not handed in is printed as 「未產生」 rather than left out: the seven
+        // 節次 are fixed, and a missing one reads as a section nobody looked at (table spec §3.3).
+        Sections = new ReadOnlyCollection<ReviewTableSection>(ReviewTableSections.All
+            .Select(definition => givenSections.FirstOrDefault(section => section.Kind == definition.Kind)
+                                 ?? ReviewTableSection.NotProduced(definition.Kind))
+            .ToList());
+
         var given = (blocks ?? Array.Empty<LegendBlock>()).Where(block => block is not null).ToList();
         if (given.Select(block => block.Kind).Distinct().Count() != given.Count)
             throw new ArgumentException("A legend holds one block of each kind.", nameof(blocks));
@@ -181,15 +204,29 @@ public sealed class ReviewLegendModel
         Blocks = new ReadOnlyCollection<LegendBlock>(ordered);
     }
 
-    /// <summary>The four blocks, always all four, in the order spec 12.2 lists them.</summary>
+    /// <summary>
+    /// The seven sections of the 檢討表, always all seven, in the order the submitted table prints
+    /// them (<see cref="ReviewTableSections.All"/>).
+    /// </summary>
+    public IReadOnlyList<ReviewTableSection> Sections { get; }
+
+    public ReviewTableSection Section(ReviewTableSectionKind kind) =>
+        Sections.First(section => section.Kind == kind);
+
+    /// <summary>The three blocks, always all three, in the order <see cref="LegendBlockKind"/> lists them.</summary>
     public IReadOnlyList<LegendBlock> Blocks { get; }
 
     public LegendBlock Block(LegendBlockKind kind) => Blocks.First(block => block.Kind == kind);
 
-    /// <summary>True when every block is empty — a legend for a package that was never reviewed.</summary>
-    public bool IsEmpty => Blocks.All(block => block.IsEmpty);
+    /// <summary>
+    /// True when nothing of this run reached the table: no block has a row and no section has a
+    /// conclusion. The statutes are still printed — they are the same on every sheet — so they are
+    /// not what tells a reviewed package from an unreviewed one.
+    /// </summary>
+    public bool IsEmpty => Blocks.All(block => block.IsEmpty) && Sections.All(section => section.Verdict.Count == 0);
 
-    public int RowCount => Blocks.Sum(block => block.Rows.Count);
+    /// <summary>Every row the table carries: the sections' conclusions and the blocks' lines.</summary>
+    public int RowCount => Sections.Sum(section => section.Verdict.Count) + Blocks.Sum(block => block.Rows.Count);
 
     /// <summary>
     /// How much paper the legend needs at the given text height, as a slot the layout can arrange.
@@ -280,8 +317,11 @@ public sealed class ReviewLegendModel
         var swatchWidth = textHeightMm * SwatchFactor;
 
         // The column is only reserved when something in the legend has a colour: a legend of nothing
-        // but text starts its lines at the padding, not at an empty gutter.
-        var swatchColumn = Blocks.Any(block => block.HasSwatches) ? swatchWidth + padding : 0;
+        // but text starts its lines at the padding, not at an empty gutter. A section's symbol sample
+        // is drawn in the same column (table spec §4), so a coloured symbol reserves it too.
+        var swatchColumn = Blocks.Any(block => block.HasSwatches) || Sections.Any(section => section.HasSwatches)
+            ? swatchWidth + padding
+            : 0;
 
         // What is left for text once the padding and the swatch column have had their share. A limit
         // that leaves nothing at all is held to LegendTextMetrics.MinLineEms, so the legend comes out
@@ -297,17 +337,21 @@ public sealed class ReviewLegendModel
             : 0;
 
         // Laid out once, then measured and placed from the same list, so the size and the geometry
-        // cannot be derived from two different readings of the same blocks.
-        var blockLines = Blocks.Select(block => Lay(block, maxEms, maxRowLines)).ToList();
+        // cannot be derived from two different readings of the same sections and blocks. The seven
+        // sections come first and the three blocks after them, which is the order the submitted table
+        // is read in (table spec §3.1、§7).
+        var units = Sections.Select(section => Lay(section, maxEms, maxRowLines))
+            .Concat(Blocks.Select(block => Lay(block, maxEms, maxRowLines)))
+            .ToList();
 
-        var widest = blockLines
+        var widest = units
             .SelectMany(lines => lines)
             .Select(line => LegendTextMetrics.EmWidth(line.Text))
             .DefaultIfEmpty(0)
             .Max();
 
-        var lineCount = blockLines.Sum(lines => lines.Count);
-        var gaps = (Blocks.Count - 1) * textHeightMm * BlockGapFactor;
+        var lineCount = units.Sum(lines => lines.Count);
+        var gaps = (units.Count - 1) * textHeightMm * BlockGapFactor;
 
         var textWidth = widest * textHeightMm;
         var width = (padding * 2) + swatchColumn + textWidth;
@@ -320,9 +364,9 @@ public sealed class ReviewLegendModel
         var top = height - padding;
         var placed = new List<LegendLinePlacement>();
 
-        for (var index = 0; index < blockLines.Count; index++)
+        for (var index = 0; index < units.Count; index++)
         {
-            foreach (var line in blockLines[index])
+            foreach (var line in units[index])
             {
                 var bottom = top - lineHeight;
 
@@ -343,7 +387,7 @@ public sealed class ReviewLegendModel
                 top = bottom;
             }
 
-            if (index < blockLines.Count - 1) top -= textHeightMm * BlockGapFactor;
+            if (index < units.Count - 1) top -= textHeightMm * BlockGapFactor;
         }
 
         return new LegendDrawing(width, height, textHeightMm, placed);
@@ -392,6 +436,45 @@ public sealed class ReviewLegendModel
     }
 
     /// <summary>
+    /// One section's printed lines: its heading, the statute clause by clause, the remarks about the
+    /// statute, the symbol sample, then — only where the section applies — the conclusion, and the
+    /// applicability (<see cref="ReviewTableSection.Lines"/> decides which of those appear).
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Only the conclusion rows are capped. The statute, the remarks and the applicability are
+    /// wrapped as far as they need and never shortened: 「放不下時整趟不留，不縮字、不截斷條文」
+    /// (table spec §6) — a 送審 table whose statute is cut off is wrong on its face, and a 不適用
+    /// whose reason is cut off is the untraceable verdict spec §18 item 5 forbids.
+    /// </para>
+    /// <para>
+    /// The symbol's colour goes on the symbol's own line, so the sample sits in the same column as
+    /// the legend's swatches and a reader matches the hatch on the plan against the line that names
+    /// it. The pattern itself is the adapter's to draw (table spec §4); here it is one coloured bar.
+    /// </para>
+    /// </remarks>
+    private static List<(string Text, bool IsTitle, ZoneColor? Color)> Lay(
+        ReviewTableSection section,
+        double maxEms,
+        int maxRowLines)
+    {
+        var lines = new List<(string Text, bool IsTitle, ZoneColor? Color)>();
+
+        foreach (var line in section.PrintedLines)
+        {
+            var printed = line.MayBeShortened
+                ? LegendTextMetrics.Cap(Wrap(line.Text, maxEms), maxEms, maxRowLines)
+                : Wrap(line.Text, maxEms);
+            if (printed.Count == 0) printed = new[] { string.Empty };
+
+            for (var index = 0; index < printed.Count; index++)
+                lines.Add((printed[index], line.IsHeading, index == 0 ? line.Color : null));
+        }
+
+        return lines;
+    }
+
+    /// <summary>
     /// One row's or title's text as the lines it prints: broken at either line-break character,
     /// trimmed and with blank pieces dropped exactly as <see cref="LegendContent.Of"/> normalises
     /// both sides of the comparison, then each piece broken again to the width the paper allows.
@@ -401,12 +484,16 @@ public sealed class ReviewLegendModel
         .SelectMany(line => LegendTextMetrics.Wrap(line, maxEms))
         .ToList();
 
-    /// <summary>What the layout preview calls the legend.</summary>
-    public const string LegendLabel = "防火檢討圖例";
+    /// <summary>
+    /// What the layout preview calls this slot. It holds the 檢討表 and the legend blocks together —
+    /// they are one text note on one sheet — so it is named after what a reviewer looks for.
+    /// </summary>
+    public const string LegendLabel = "防火區劃檢討表";
 
     public override string ToString() => string.Format(
         CultureInfo.InvariantCulture,
-        "圖例 {0} 區、{1} 列",
+        "檢討表 {0} 節、圖例 {1} 區、{2} 列",
+        Sections.Count,
         Blocks.Count,
         RowCount);
 }

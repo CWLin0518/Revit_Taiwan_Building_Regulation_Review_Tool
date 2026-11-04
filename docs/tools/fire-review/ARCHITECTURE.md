@@ -69,14 +69,16 @@ ADR-0002（刪除的 Area Plan 套件隱藏不刪）、ADR-0003（編輯器寫�
 | `SheetLayout` | `SheetLayout.cs` | `Arrange`（排版）、`WithSlotMovedTo`（預覽拖曳）、`WithReportedIssues`（Revit 才知道的問題）、`CanBePlaced` |
 | `ReviewSummaryRow` | `ReviewSummaryRow.cs` | SPEC §12.1 的摘要列；非符合狀態一定要有理由，且拒收只寫「ok／符合」的不可追溯文字；過期標〔需更新〕、推定符號標在條文括號內 |
 | `ReviewSummary`、`ReviewSummarySection` | `ReviewSummary.cs` | SPEC §12.1 的區劃檢討摘要：由 `ReviewTable` 建出每個檢討項目的摘要列、總狀態、統計與圖紙註記（規則版本、檢討時間、過期、推定符號） |
-| `ReviewLegendModel`、`LegendBlock`、`LegendRow` | `ReviewLegendModel.cs` | SPEC §12.2 的四區圖例；`Draw` 排出逐行版面，`SlotRequest` 直接取它的尺寸餵給排版 |
-| `ReviewTableSection`、`ReviewTableClause`、`ReviewTableSymbol`、`ReviewTableApplicability`、`ReviewTableSectionSource` | `ReviewTableSection.cs` | SPEC §12.2 送審版面「防火區劃檢討表」的一節：節次、標題、法源、逐字條文、圖式樣本、結論行（沿用 `LegendRow`）、適用性、判定來源；`Lines` 是這一節印出來的行（P4-T3R，§6.2.21） |
+| `ReviewLegendModel`、`LegendBlock`、`LegendRow` | `ReviewLegendModel.cs` | SPEC §12.2 的一張表：永遠七節的 `Sections`（檢討表）＋三區 `LegendBlock`（構件防火時效對照、顏色說明、檢討紀錄）。`Draw` 把七節排在三區之前，排出逐行版面；`SlotRequest` 直接取它的尺寸餵給排版（P4-T3R 改寫，§6.2.22） |
+| `ReviewTableSection`、`ReviewTableLine`、`ReviewTableClause`、`ReviewTableSymbol`、`ReviewTableApplicability`、`ReviewTableSectionSource` | `ReviewTableSection.cs` | SPEC §12.2 送審版面「防火區劃檢討表」的一節：節次、標題、法源、逐字條文、圖式樣本、結論行（沿用 `LegendRow`）、適用性、判定來源。`PrintedLines`（`ReviewTableLine`：是否標題、是否可截短、色塊）是這一節印什麼的**單一來源**，`Lines` 與 `ReviewLegendModel.Draw` 都讀它（P4-T3R，§6.2.21、§6.2.22）。**命名注意**：與 `Application.Reviews.ReviewTableSection`（檢討表的檢討項目區塊）同名，同時 import 兩個命名空間時要用 `using` 別名 |
+| `ReviewTableVerdict` | `ReviewTableVerdict.cs` | 自動節（一、二）的結論行彙總（檢討表規格 §5.1）：`◎⟨發現⟩→⟨判定⟩` 一行，後面逐列列出未符合與待確認的摘要原文行。只加文字不判定，待確認不得印成 OK（P4-T3R，§6.2.22） |
+| `ReviewTableCaseFacts`、`ReviewTableApplicabilityRules` | `ReviewTableApplicabilityRules.cs` | 七節的適用性推導（檢討表規格 §3.3）：facts 只讀該次 run 自己存的 evidence，推不出來就「資料不足＋說出缺什麼」，不猜、不補預設值（P4-T3R，§6.2.22） |
 | `ReviewTableSectionKind`、`ReviewTableSectionDefinition`、`ReviewTableSections` | `ReviewTableSections.cs` | 七節的固定部分：標題、法源、**現行條文逐字原文**（2026-11-04 以 `taiwan-building-code` MCP 核對）、預設圖式、判定來源、條文本身要說的話（`Notes`）；`ManualVerdictText` 是人工節印的空格（P4-T3R，§6.2.21） |
 | `LegendTextMetrics` | `LegendTextMetrics.cs` | 一行字在紙上多寬（em）、超過寬度怎麼斷行（`Wrap`，不丟字、續行不縮排）、要截斷時截在哪（`Cap`，行尾 `…（詳見檢討表）`）。`EmWidth` 全域唯一一份（P4-T05，§6.2.12） |
 | `LegendDrawing`、`LegendLinePlacement` | `LegendDrawing.cs` | 圖例在紙上的逐行位置（公釐、以圖例自己的左下角為原點、Y 向上）與色塊矩形；`Content` 由畫出來的行回推 `LegendContent`，所以「要畫的」與「要比的」同一個來源（P4-T05） |
-| `ReviewLegend` | `ReviewLegend.cs` | 把摘要、檢討表的 Type 彙總、`ReviewMarkupPlan` 畫出來的紅色標示與區劃底色、規則版本／時間／執行狀態填進四個圖例區（P4-T03） |
+| `ReviewLegend` | `ReviewLegend.cs` | 組出七節＋三區：第一、二節的結論由 `ReviewTableVerdict` 彙總摘要，第三～七節印條文與人工確認欄位，七節的適用性由 `ReviewTableApplicabilityRules` 推導；三區仍是檢討表的 Type 彙總、`ReviewMarkupPlan` 的紅色標示與區劃底色、規則版本／時間／執行狀態（P4-T03，P4-T3R 改寫） |
 | `LegendTemplateChoice`、`LegendHostKind`、`LegendTemplateOption`、`LegendHostAvailability` | `LegendTemplateChoice.cs` | 圖例要放在哪種視圖（圖例視圖／退用繪圖視圖）、要套哪個 View Template，以及每一種 fallback 的明確警告（P4-T03） |
-| `LegendContent` | `LegendContent.cs` | 一份圖例「說了什麼」：印出的行＋色塊，兩邊同樣正規化，供重跑比對 |
+| `LegendContent` | `LegendContent.cs` | 一份檢討表「說了什麼」：印出的行（七節在前、三區在後）＋色塊，兩邊同樣正規化，供重跑比對。條文也是內容，所以手改過條文的圖例會被判為需更新（P4-T3R） |
 | `LegendUpdatePlan`、`LegendUpdateStep`、`ExistingLegendView` | `LegendUpdatePlan.cs` | 重跑時的 Create／Update／Unchanged／Remove 步驟、需人工處理項與「工作包記得但已不存在」的 UniqueId（P4-T03）；`Remember` 算出執行後工作包要記住哪些圖例、以什麼順序（P4-T05） |
 | `SheetTitleBlockChoice`、`SheetTitleBlockResolution`、`SheetTitleBlockOption` | `SheetTitleBlockChoice.cs` | 圖紙要用哪一個圖框（設定指定／由專案決定／專案沒有圖框），以及每一種 fallback 的明確警告（P4-T04） |
 | `SheetAssemblyPlan`、`SheetChange`、`SheetStep`、`ViewportStep`、`ExistingSheet`、`ExistingViewport` | `SheetAssemblyPlan.cs` | 重跑時圖紙本身（Create／Update／不變）與每個視埠（Create／Update／不變／刪除）的步驟、需人工處理項、`ForgottenSheetUniqueId`、`BlockedByLayout`，以及帶著「別人的視埠擋到路」的 `Layout`（P4-T04） |
@@ -1092,6 +1094,69 @@ A1 樣板留給側欄 248.14 mm，1:1 繪製、刻意不調比例的圖例量回
 **`Source` 會一路帶到 MCP。** 人工節不印任何像判定的字樣（`ManualVerdictText` 有測試擋 OK／符合），
 且 `ReviewTableSectionSource` 要帶進 `fire_review_document_get_output`，否則代理會把五節人工欄位
 當成工具判定過的結果回報（規格 §5.2，接線在後續步驟）。
+
+#### 6.2.22 七節的內容組裝：結論彙總與適用性推導（P4-T3R 第 2 步，2026-11-04）
+
+**模型變成「七節 ＋ 三區」。** `LegendBlockKind` 移除 `ZoneAreaSummary`：區劃面積的結論改印在第一節
+（送審表把面積判定印在它所依據的條文底下），兩邊都印等於同一個判定用兩種形狀講兩次。`ReviewLegendModel`
+因此同時持有 `Sections`（永遠七節）與三個 `LegendBlock`，缺的節由 `ReviewTableSection.NotProduced`
+印出「本次執行未產生這一節的內容」——節消失讀起來像沒人看過（規格 §3.3）。`IsEmpty` 的意思跟著改成
+「三區都沒有列、七節都沒有結論行」：條文每張圖都一樣，不是用來分辨檢討過與沒檢討過的東西。
+
+**印製順序只有一份。** 原本 `ReviewTableSection.Lines` 決定印什麼，`Draw` 又得自己走一遍同樣的順序，
+兩份會漂。改成 `PrintedLines` 回傳 `ReviewTableLine`（文字、是否標題、**是否可截短**、色塊），`Lines`
+是它的投影，`Draw` 也讀它。可截短的只有結論行：條文、`※` 註記與適用性一律只斷行、不縮字、不截斷
+（規格 §6），`MaxRowLines` 碰不到它們——條文被截斷的送審表是錯的，理由被截斷的「本案不適用」就是
+根 SPEC §18 第 5 項要防的不可追溯判定。
+
+**`LegendContent` 納入七節。** 比對的是「這張表說了什麼」，條文也是內容：手改過或被換掉條文的圖例要
+比出「需更新」。色塊順序也照畫出來的順序（各節的圖式樣本與結論色塊在前，三區的列在後），否則重跑永遠
+比不相等。
+
+**結論彙總（`ReviewTableVerdict`，規格 §5.1）只加文字。** 狀態與統計都是 `ReviewSummarySection` 的，
+數字與精度都是摘要列自己的。四種寫法：全數符合 `→OK`、有未符合 `→未符合`、有待確認（資料不足／人工
+覆核／未檢討）`→⟨狀態⟩`、全數不適用 `→不適用`；未符合與待確認**逐列列出摘要原文行**（帶區劃、數字、
+條文與 `ResultId`），因為只說「3 處未符合」的送審表沒辦法被核對。優先序是未符合 > 待確認 > 符合：
+**待確認絕不折進 OK**（規格 §5.1 明文）。第一節彙總 `CompartmentArea` ＋ `AreaExemption`，第二節彙總
+`VerticalCompartment`。
+
+**適用性推導（`ReviewTableApplicabilityRules`）只讀該次 run 的 evidence。** facts
+（`ReviewTableCaseFacts`）取自 `ReviewResult.Evidence` 已經存下來的
+`building.fireResistiveConstruction`、`building.floorsAboveGround`、`zone.use`、`zone.floorNumber`
+——這四個欄位本來就在規則的 `evidenceFields` 裡，所以**圖說階段不必新讀模型**。讀 run 而不是讀現況是
+刻意的：這張表是從檢討紀錄印出去送審的，它對本案的描述必須是當時那次檢討看到的事實。缺的事實保持缺，
+不補 false／0（「地上 0 層」會變成「本案不適用緊急用昇降機」）；同一欄位在不同結果上不一致時也視為未知，
+挑一個會把矛盾藏起來。
+
+能確立的「不適用」只有兩種：
+
+| 節 | 不適用的依據 |
+| --- | --- |
+| 一、二 | `building.fireResistiveConstruction == false`：第 79 條第 1 項、第 79 條之 1、第 83 條、第 79 條之 2 第 1 項都以防火構造建築物為適用對象 |
+| 六 | 地上層數 ≤ 10：第 55 條第 1 款把緊急用昇降機綁在「建築物高度超過十層樓」 |
+
+其餘一律「資料不足＋說出缺什麼」，理由各不相同（都已用 `taiwan-building-code` MCP 核對過引用的條文）：
+
+- **第三節**：第 96 條第 2 款是「應設置戶外安全梯**或**特別安全梯」，且但書在樓地板面積未超過一百平方
+  公尺時得改設一般安全梯。所以樓層數只能說本案落在該款的範圍內，**說不出採用的是哪一種**；未達該款樓層
+  的也不能印「不適用」，因為特別安全梯仍得自行設置、第 96 條第 3 款另有應設情形（規格 §8 Q-2）。
+- **第四節**：第 100 條第 1 項第 1 款引「本編第六十九條第一類、第四類」，現行第 69 條已改用使用類組，
+  沒有第一類至第四類（Q-1）。選一種讀法等於工具替設計者認定事實。
+- **第六節（超過十層時）**：第 106 條第 2 款另有免設情形（超過十層樓之部分僅為樓梯間、昇降機間、機械室、
+  裝飾塔、屋頂窗等用途，或超過十層樓各層樓地板面積之和未達五○○平方公尺），本工具兩者都沒檢討，
+  所以印出該款要人工確認，而不是印「本案適用」。
+- **第七節**：第 190 條不在本工具法規核對範圍（Q-4）。
+
+**正向偵測有，反向推論沒有。** 第二節與第五節靠 `zone.use` 的議定用字正向認定（填了 `管道間`／
+`昇降機道` 就是有），但**沒填不等於沒有**——該欄是自由文字，所以沒比中時是「資料不足」而不是「不適用」。
+比對一律逐字（`ZoneUses.IsVerticalCompartment`），`電梯井` 不折成 `昇降機道`
+（[`rules/zone-use-vocabulary.md`](rules/zone-use-vocabulary.md) §2.1：那是兩個不同的詞，判它們等價是
+工具在替設計者認定事實）。
+
+**`ReviewTableSection` 命名與 `Application.Reviews.ReviewTableSection` 衝突。** 前者是送審表的「節」，
+後者是檢討表按檢討項目分的區塊。同一個檔案 import 兩個命名空間時編譯器會報 CS0104，要用
+`using ReviewTableSection = ...Documentation.ReviewTableSection;` 指定。`ReviewLegend.cs` 不需要
+（同命名空間優先），`ReviewTableApplicabilityTests.cs` 需要。後續第 5 步接 MCP／面板時會再遇到。
 
 ### 6.3 待定
 

@@ -222,6 +222,49 @@ public sealed class ReviewTableSymbol
 }
 
 /// <summary>
+/// One printed line of a section, with the two things the paper has to know about it: whether it is
+/// the section's heading, and whether it may be shortened when the sheet is short of room.
+/// </summary>
+/// <remarks>
+/// Only a conclusion may be capped. The statute, the remarks about it and the applicability are
+/// wrapped as far as they need and never cut: 「不縮字、不截斷條文」 (table spec §6) — a 送審 table
+/// whose statute is cut off is wrong on its face, and a 本案不適用 whose reason is cut off is the
+/// untraceable verdict root SPEC §18 item 5 forbids.
+/// </remarks>
+public sealed class ReviewTableLine
+{
+    private ReviewTableLine(string text, bool isHeading, bool mayBeShortened, ZoneColor? color)
+    {
+        Text = text;
+        IsHeading = isHeading;
+        MayBeShortened = mayBeShortened;
+        Color = color;
+    }
+
+    public string Text { get; }
+
+    /// <summary>The section's own heading, printed the way a block's title is.</summary>
+    public bool IsHeading { get; }
+
+    /// <summary>Whether a width-constrained sheet may print only the first lines of this.</summary>
+    public bool MayBeShortened { get; }
+
+    /// <summary>The colour the line's swatch is drawn in, or null when it has none.</summary>
+    public ZoneColor? Color { get; }
+
+    internal static ReviewTableLine Heading(string text) => new ReviewTableLine(text, true, false, null);
+
+    /// <summary>A line of statute, a remark, a symbol sample or an applicability — never shortened.</summary>
+    internal static ReviewTableLine Statute(string text, ZoneColor? color = null) =>
+        new ReviewTableLine(text, false, false, color);
+
+    internal static ReviewTableLine Conclusion(string text, ZoneColor? color = null) =>
+        new ReviewTableLine(text, false, true, color);
+
+    public override string ToString() => Text;
+}
+
+/// <summary>
 /// One of the seven sections of the 防火區劃檢討表 (SPEC §12.2, <c>rules/compartment-review-table.md</c>):
 /// its number, its title, the statute it rests on, that statute's own words, the symbol the plan
 /// draws it with, the conclusion, and whether it applies to this case at all.
@@ -311,35 +354,61 @@ public sealed class ReviewTableSection
 
     /// <summary>
     /// The lines this section prints, in order: the heading, the statute clause by clause, the
-    /// symbol sample, then the conclusion and the applicability.
+    /// remarks, the symbol sample, then the conclusion and the applicability — each with what the
+    /// paper has to know about it (<see cref="ReviewTableLine"/>).
     /// </summary>
     /// <remarks>
+    /// <para>
+    /// This is the one place that decides what a section prints. <see cref="Lines"/> reads it, and so
+    /// does the layout (<see cref="ReviewLegendModel.Draw(double, double?, int)"/>): a second list
+    /// kept beside it would be the drawing and the content disagreeing about the same section.
+    /// </para>
+    /// <para>
     /// A section that does not apply, or whose condition could not be decided, prints no conclusion
     /// line: a 「◎本案人工確認：________」 under 「本案不適用」 asks the person to confirm something
     /// nobody has to. The statute and the symbol are still printed — that a section was considered
     /// and ruled out is exactly what a submitted table has to show.
+    /// </para>
     /// </remarks>
-    public IEnumerable<string> Lines
+    public IEnumerable<ReviewTableLine> PrintedLines
     {
         get
         {
-            yield return HeadingText;
+            yield return ReviewTableLine.Heading(HeadingText);
 
-            foreach (var clause in Clauses) yield return clause.Text;
+            foreach (var clause in Clauses) yield return ReviewTableLine.Statute(clause.Text);
 
-            foreach (var note in Notes) yield return NotePrefix + note;
+            foreach (var note in Notes) yield return ReviewTableLine.Statute(NotePrefix + note);
 
-            yield return Symbol.Text;
+            yield return ReviewTableLine.Statute(Symbol.Text, Symbol.Color);
 
             if (Applicability.IsApplicable)
             {
-                foreach (var row in Verdict) yield return row.Text;
+                foreach (var row in Verdict) yield return ReviewTableLine.Conclusion(row.Text, row.Color);
             }
 
             if (!Applicability.IsApplicable || Applicability.Reason.Length > 0)
-                yield return Applicability.Text;
+                yield return ReviewTableLine.Statute(Applicability.Text);
         }
     }
+
+    /// <summary>The lines this section prints, as text — <see cref="PrintedLines"/> without the layout's share.</summary>
+    public IEnumerable<string> Lines => PrintedLines.Select(line => line.Text);
+
+    /// <summary>True when something this section prints needs the legend's colour column.</summary>
+    public bool HasSwatches => PrintedLines.Any(line => line.Color.HasValue);
+
+    /// <summary>
+    /// What a section says when this run produced nothing for it. The statute is still printed, so
+    /// the table has its seven sections; the applicability says the content is missing rather than
+    /// letting a blank read as 「檢討過，沒事」 (table spec §3.3).
+    /// </summary>
+    public const string NotProducedReason =
+        "本次執行未產生這一節的內容，請確認檢討已完成並重新產生圖說。";
+
+    /// <summary>A section of any kind with nothing from this run — see <see cref="NotProducedReason"/>.</summary>
+    public static ReviewTableSection NotProduced(ReviewTableSectionKind kind) =>
+        new ReviewTableSection(kind, ReviewTableApplicability.Undetermined(NotProducedReason));
 
     /// <summary>A manual section: the statute, the blank, and why it applies or does not.</summary>
     public static ReviewTableSection Manual(ReviewTableSectionKind kind, ReviewTableApplicability applicability)
