@@ -593,8 +593,14 @@ public sealed class ReviewLegendModel
             laid.Add(contents);
         }
 
-        // A column nothing landed in is dropped rather than drawn as an empty gutter with a gap
-        // beside it; it can only happen when there is less table than there are columns.
+        // A column nothing landed in would be drawn as an empty gutter, and would make the height
+        // below negative ((0 - 1) * blockGap), so it is dropped. No input reaching here can produce
+        // one: a model always carries all seven sections and all three blocks (see the constructor,
+        // which fills in what was not handed in), so units.Count is at least ten against at most
+        // TwoColumns columns, and the first unit of a column is taken unconditionally. Kept as the
+        // guard for that arithmetic rather than removed, because it is the premise — not the loop —
+        // that would have to change for an empty column to appear; AnEmptyColumnIsNeverLaidOut
+        // holds the premise.
         laid.RemoveAll(column => column.Count == 0);
         return laid;
     }

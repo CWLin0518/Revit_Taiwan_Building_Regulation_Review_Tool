@@ -343,4 +343,34 @@ public class LegendColumnLayoutTests
         Assert.Null(none.FillPatternName);
         Assert.False(none.Swatch.HasValue);
     }
+
+    [Fact]
+    public void AnEmptyColumnIsNeverLaidOut()
+    {
+        // Why Distribute's drop of empty columns cannot fire, stated as the premise it rests on
+        // rather than left as a comment about an impossible case: a model carries all seven sections
+        // and all three blocks however little was handed in, and the left column of the 雙欄 layout
+        // is a non-empty prefix of them, so neither column can come out empty. A change that let a
+        // model hold fewer units than it has columns would break here first.
+        Assert.True(
+            ReviewTableSections.Count + Enum.GetValues(typeof(LegendBlockKind)).Length
+                > ReviewLegendModel.TwoColumns,
+            "一個圖例帶的節與區塊必須多於欄數，否則會排出空欄。");
+        Assert.NotEmpty(ReviewLegendModel.TwoColumnLeftSections);
+
+        // Both the emptiest model there is and a height limit tight enough to push everything it can
+        // rightwards still fill every column they draw.
+        foreach (var columnLimit in new double?[] { null, SideColumnWidthMm, 1d })
+        {
+            var drawing = new ReviewLegendModel(null, null).Draw(
+                TextHeightMm,
+                maxWidthMm: SideColumnWidthMm,
+                maxRowLines: 0,
+                columns: ReviewLegendModel.TwoColumns,
+                maxColumnHeightMm: columnLimit);
+
+            Assert.Equal(2, Columns(drawing).Count);
+            Assert.All(Columns(drawing), column => Assert.NotEmpty(column));
+        }
+    }
 }

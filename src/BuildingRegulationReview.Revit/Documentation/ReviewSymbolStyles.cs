@@ -84,6 +84,14 @@ internal sealed class ReviewSymbolStyles
 
     private readonly Document _document;
     private readonly Dictionary<string, ReviewSymbolStyle> _resolved = new Dictionary<string, ReviewSymbolStyle>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The project's filled region types, collected once per run rather than once per 圖式: six
+    /// symbols meant six whole-document collections of the same elements. Types this run creates are
+    /// appended, so the list stays the truth about the document for the rest of the run.
+    /// </summary>
+    private List<FilledRegionType>? _filledRegionTypes;
+
     private ElementId _dashedLineStyleId = ElementId.InvalidElementId;
     private bool _dashedLineStyleResolved;
 
@@ -115,11 +123,7 @@ internal sealed class ReviewSymbolStyles
 
     private ReviewSymbolStyle Build(string key, ZoneColor? color, DocumentationNotes notes)
     {
-        var types = new FilteredElementCollector(_document)
-            .OfClass(typeof(FilledRegionType))
-            .Cast<FilledRegionType>()
-            .OrderBy(type => type.Id.Value)
-            .ToList();
+        var types = FilledRegionTypes();
 
         if (types.Count == 0)
         {
@@ -135,8 +139,15 @@ internal sealed class ReviewSymbolStyles
 
         try
         {
-            var type = types.FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.Ordinal))
-                ?? (FilledRegionType)types[0].Duplicate(name);
+            var type = types.FirstOrDefault(candidate => string.Equals(candidate.Name, name, StringComparison.Ordinal));
+            if (type is null)
+            {
+                type = (FilledRegionType)types[0].Duplicate(name);
+
+                // Into the cached list as well, so a later symbol in the same run looks the type up
+                // instead of duplicating a second one under the same name.
+                types.Add(type);
+            }
 
             // Every property is written on every run, so a type somebody edited by hand comes back to
             // what the table says it is, and a symbol whose recipe changed is not left on the old one.
@@ -218,9 +229,16 @@ internal sealed class ReviewSymbolStyles
                 if (named != ElementId.InvalidElementId) return named;
 
                 var fallback = SolidFillPatternId();
+
+                // What the sample will actually look like, not what the fallback intends: with no
+                // solid fill in the project either, Build draws the region with no fill at all, so a
+                // note promising 實心填滿 would describe a sample the reader is not looking at.
                 notes.Manual(
                     LegendTemplateChoice.Subject,
-                    "檢討表的圖式指定了填滿樣式「" + recipe.PatternName + "」，但這個專案裡找不到它，樣本已改用實心填滿",
+                    "檢討表的圖式指定了填滿樣式「" + recipe.PatternName + "」，但這個專案裡找不到它，"
+                        + (fallback == ElementId.InvalidElementId
+                            ? "而專案也沒有實心填滿樣式，樣本只畫出外框"
+                            : "樣本已改用實心填滿"),
                     "請在專案中建立或載入同名的填滿樣式，或改用本工具自有的圖式（"
                         + string.Join("、", KnownKeys) + "），再重新產生圖說");
                 return fallback;
@@ -240,6 +258,16 @@ internal sealed class ReviewSymbolStyles
 
         try
         {
+            // Drafting, not Model, because the spacing above is millimetres of paper: that is what a
+            // sample in the 圖例 wants, since it reads the same at every scale.
+            //
+            // Unsettled, and to be settled before the plan side is built: a hatch covering a 區劃 on
+            // the plan is usually wanted as a Model target, so that it scales with the model rather
+            // than staying a fixed 2 mm on paper. But a FilledRegionType carries exactly one
+            // foreground pattern, so 「兩邊取同一個 FilledRegionType」 (table spec §4.1、§6.2.24)
+            // and 「平面圖要 Model target」 cannot both hold. Whoever builds the plan shading has to
+            // pick one — share the type and accept a paper-fixed hatch on the plan, or give the plan
+            // its own Model-target patterns and share only the naming — not quietly reuse this call.
             var pattern = new FillPattern(
                 name,
                 FillPatternTarget.Drafting,
@@ -261,7 +289,10 @@ internal sealed class ReviewSymbolStyles
             var solid = SolidFillPatternId();
             notes.Manual(
                 LegendTemplateChoice.Subject,
-                "Revit 拒絕建立檢討表圖式「" + key + "」的填滿樣式（" + exception.Message + "），樣本已改用實心填滿",
+                "Revit 拒絕建立檢討表圖式「" + key + "」的填滿樣式（" + exception.Message + "），"
+                    + (solid == ElementId.InvalidElementId
+                        ? "而專案也沒有實心填滿樣式，樣本只畫出外框"
+                        : "樣本已改用實心填滿"),
                 "請確認專案可以新增填滿樣式，再重新產生圖說");
             return solid;
         }
@@ -335,6 +366,17 @@ internal sealed class ReviewSymbolStyles
 
         return LinePatternElement.Create(_document, pattern).Id;
     }
+
+    /// <summary>
+    /// The project's filled region types, ordered by id so <c>types[0]</c> — the type a new 圖式 is
+    /// duplicated from — is the same one on every run of the same model. Collected on first use and
+    /// kept for the life of this instance, which is one <see cref="RevitLegendWriter.Draw"/>.
+    /// </summary>
+    private List<FilledRegionType> FilledRegionTypes() => _filledRegionTypes ??= new FilteredElementCollector(_document)
+        .OfClass(typeof(FilledRegionType))
+        .Cast<FilledRegionType>()
+        .OrderBy(type => type.Id.Value)
+        .ToList();
 
     private ElementId FillPatternByName(string name) => new FilteredElementCollector(_document)
         .OfClass(typeof(FillPatternElement))
