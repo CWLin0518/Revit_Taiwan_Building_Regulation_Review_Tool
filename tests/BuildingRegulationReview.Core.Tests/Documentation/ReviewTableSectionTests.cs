@@ -158,6 +158,35 @@ public class ReviewTableSectionTests
         Assert.Contains(definition.Notes, note => note.Contains("第六十九條"));
     }
 
+    /// <summary>
+    /// Code review I-4/I-3: an obligation is not quoted without the paragraph that lets a building
+    /// out of it, and a 「左列…：」 is not quoted with only the first of its two 款. Both were printed
+    /// half-quoted, which reads as a requirement with no way out and a list with one item.
+    /// </summary>
+    [Fact]
+    public void AnObligationIsQuotedTogetherWithTheParagraphThatExemptsIt()
+    {
+        // 第七十九條之二第二項 is, in full, the two ways out of the 遮煙性能 sentence quoted in 第一項.
+        var shaft = ReviewTableSections.Definition(ReviewTableSectionKind.VerticalShaft).Clauses
+            .Single(clause => clause.Citation == "第二項");
+
+        Assert.StartsWith("前項昇降機道前設有昇降機間且併同區劃者", shaft.Body, StringComparison.Ordinal);
+        Assert.Contains("昇降機道出入口得免受應裝設具遮煙性能防火設備之限制", shaft.Body);
+        Assert.Contains("開啟後能自動關閉且具有遮煙性能時", shaft.Body);
+        Assert.EndsWith("昇降機道出入口之防火設備得免受應具遮煙性能之限制。", shaft.Body, StringComparison.Ordinal);
+
+        // 第一百條第一項 has two 款, and the 本文's colon promises both.
+        var smoke = ReviewTableSections.Definition(ReviewTableSectionKind.SmokeExhaust);
+        var secondItem = smoke.Clauses.Single(clause => clause.Citation == "第一項第二款");
+
+        Assert.Equal("本編第一條第三十一款第三目所規定之無窗戶居室。", secondItem.Body);
+        Assert.Equal("建築設計施工編第一百條第一項、第二項", smoke.LegalReference);
+
+        // The second 款 is itself a dangling cross-reference: 第一條第三十一款 is 防火時效 today and
+        // 無窗戶居室 sits at 第三十五款第三目. Said in a ※ rather than silently corrected.
+        Assert.Contains(smoke.Notes, note => note.Contains("第三十五款第三目"));
+    }
+
     /// <summary>D-18/D-19/D-20: 編 not 篇, 昇降 not 升降, 區劃 not 區畫, full-width punctuation.</summary>
     [Fact]
     public void TheStatuteTextUsesTheWordsAndPunctuationTheStatuteUses()
