@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using BuildingRegulationReview.Application.Documentation;
+using BuildingRegulationReview.Domain.Reviews;
 using Xunit;
 
 namespace BuildingRegulationReview.Core.Tests.Documentation;
@@ -343,6 +344,63 @@ public class ReviewTableSectionTests
         Assert.Contains("圖式：交叉網", lines);
         Assert.Equal("本案不適用：本案未設特別安全梯", lines[lines.Count - 1]);
         Assert.DoesNotContain(lines, line => line.Contains(ReviewTableSections.ManualVerdictText));
+    }
+
+    /// <summary>
+    /// Root SPEC §18 item 5: 不適用 is derived from the model's facts, while a result's effective
+    /// status can have been overridden by hand — so the two can disagree, and the 未符合 wins the
+    /// right to be printed. A 送審 sheet that answered 「本案不適用」 and dropped a 未符合 standing
+    /// against it would be hiding the one thing the reader is there to find.
+    /// </summary>
+    [Fact]
+    public void ASectionThatDoesNotApplyStillPrintsAFailStandingAgainstIt()
+    {
+        var resultId = Guid.NewGuid();
+        var section = new ReviewTableSection(
+            ReviewTableSectionKind.CompartmentArea,
+            ReviewTableApplicability.NotApplicable("本案非防火構造建築物"),
+            new[]
+            {
+                new LegendRow("◎區劃面積 共 3 處，其中 1 處未符合→未符合", status: ReviewStatus.Fail),
+                new LegendRow("FL2-A", "520.0 ㎡ 超過 500 ㎡", status: ReviewStatus.Fail, resultId: resultId)
+            });
+
+        var lines = section.Lines.ToList();
+
+        // The ruling-out comes first, then the note that says why a conclusion follows it anyway,
+        // then the finding itself — in that order, so neither statement reads as a contradiction.
+        var reason = lines.IndexOf("本案不適用：本案非防火構造建築物");
+        var note = lines.IndexOf(ReviewTableSection.NotePrefix + ReviewTableSection.NotApplicableFindingsNote);
+        Assert.True(reason >= 0 && note == reason + 1);
+        Assert.Contains("◎區劃面積 共 3 處，其中 1 處未符合→未符合", lines);
+        Assert.Contains(lines, line => line.Contains("520.0 ㎡ 超過 500 ㎡"));
+
+        Assert.Equal(2, section.Findings.Count);
+        Assert.Equal(
+            "一、面積區劃（工具判定）：本案不適用：本案非防火構造建築物；◎區劃面積 共 3 處，其中 1 處未符合→未符合（另 1 列明細）",
+            section.SummaryText);
+    }
+
+    /// <summary>
+    /// The one 待確認 line that is not a finding: the placeholder for a section no results came back
+    /// for says what the applicability line above it already says. Counting it would make a section
+    /// nothing ran for print more than one that ran and passed.
+    /// </summary>
+    [Fact]
+    public void TheNoResultsPlaceholderIsNotAFindingToReprintUnderANotApplicable()
+    {
+        var section = new ReviewTableSection(
+            ReviewTableSectionKind.CompartmentArea,
+            ReviewTableApplicability.NotApplicable("本案非防火構造建築物"),
+            ReviewTableVerdict.Of("區劃面積"));
+
+        Assert.Empty(section.Findings);
+        Assert.DoesNotContain(
+            section.Lines,
+            line => line.Contains(ReviewTableSection.NotApplicableFindingsNote));
+        Assert.Equal(
+            "一、面積區劃（工具判定）：本案不適用：本案非防火構造建築物",
+            section.SummaryText);
     }
 
     [Fact]

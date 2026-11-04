@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Linq;
+using BuildingRegulationReview.Application.Reviews;
 using BuildingRegulationReview.Domain.Regions;
+using BuildingRegulationReview.Domain.Reviews;
 
 namespace BuildingRegulationReview.Application.Documentation;
 
@@ -408,6 +410,15 @@ public sealed class ReviewTableSection
     /// nobody has to. The statute and the symbol are still printed — that a section was considered
     /// and ruled out is exactly what a submitted table has to show.
     /// </para>
+    /// <para>
+    /// With one exception, and it is not a small one: a <see cref="Findings"/> row survives whatever
+    /// the applicability says. 不適用 is derived from the model's own facts, while a result's
+    /// <see cref="ReviewTableEntry.EffectiveStatus"/> can have been overridden by hand to 未符合 or
+    /// 待確認 — so the two really can disagree, and the sheet that drops the 未符合 is the sheet that
+    /// hides it from 送審 (root SPEC §18 item 5). Findings print after the applicability, under
+    /// <see cref="NotApplicableFindingsNote"/>, so the reader is told both things in the order that
+    /// makes sense: this section was ruled out, and here is what still needs answering.
+    /// </para>
     /// </remarks>
     public IEnumerable<ReviewTableLine> PrintedLines
     {
@@ -428,8 +439,57 @@ public sealed class ReviewTableSection
 
             if (!Applicability.IsApplicable || Applicability.Reason.Length > 0)
                 yield return ReviewTableLine.Statute(Applicability.Text);
+
+            if (!Applicability.IsApplicable && Findings.Count > 0)
+            {
+                yield return ReviewTableLine.Statute(NotePrefix + NotApplicableFindingsNote);
+                foreach (var row in Findings) yield return ReviewTableLine.Conclusion(row.Text, row.Color);
+            }
         }
     }
+
+    /// <summary>
+    /// What stands above the findings of a section that does not apply, so the two statements are
+    /// not read as a contradiction — see <see cref="PrintedLines"/>.
+    /// </summary>
+    public const string NotApplicableFindingsNote =
+        "本節判定為不適用，但檢討結果仍有下列未符合或待確認項目，請一併確認。";
+
+    /// <summary>
+    /// The conclusion rows that are a finding rather than a pass: 未符合, and anything in the 待確認
+    /// band (資料不足、人工覆核、未檢討). These are the rows a 送審 sheet may never drop, whatever the
+    /// section's applicability turned out to be.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A pass is not listed: 「皆符合規定」 under 「本案不適用」 is the contradiction with nothing at
+    /// stake, and printing it would make every ruled-out section carry a conclusion again, which is
+    /// what §3.1 asks it not to do. The band is read from <see cref="LegendRow.Status"/> rather than
+    /// off the text, so a reworded conclusion line cannot quietly stop counting as a finding.
+    /// </para>
+    /// <para>
+    /// A 待確認 row counts only when this section has a result to point at — some row carrying a
+    /// <see cref="LegendRow.ResultId"/>. The one 待確認 row that fails that test is the 「本次檢討未
+    /// 產生⟨subject⟩結果」 placeholder <see cref="ReviewTableVerdict.Of"/> emits for a section with no
+    /// results at all, and it says exactly what the applicability line above it already says. Were
+    /// it a finding, a section nothing ran for would print more than one that ran and passed.
+    /// </para>
+    /// </remarks>
+    public IReadOnlyList<LegendRow> Findings
+    {
+        get
+        {
+            var pointsAtResults = Verdict.Any(row => row.ResultId.HasValue);
+
+            return new ReadOnlyCollection<LegendRow>(Verdict
+                .Where(row => row.Status is ReviewStatus status && IsFinding(status, pointsAtResults))
+                .ToList());
+        }
+    }
+
+    private static bool IsFinding(ReviewStatus status, bool pointsAtResults) =>
+        status == ReviewStatus.Fail ||
+        (pointsAtResults && ReviewStatusBands.Of(status) == ReviewStatusBand.Pending);
 
     /// <summary>The lines this section prints, as text — <see cref="PrintedLines"/> without the layout's share.</summary>
     public IEnumerable<string> Lines => PrintedLines.Select(line => line.Text);
@@ -450,9 +510,9 @@ public sealed class ReviewTableSection
     /// <c>fire_review_document_run</c> hand it to an agent beside the structured fields, and a second
     /// spelling of it in the MCP layer would be a second answer to 「這一節是誰判定的」.
     /// Unlike <see cref="PrintedLines"/> it always states the applicability — a summary that omitted
-    /// 「本案適用」 would read as a section whose condition was never tested — and it never prints the
-    /// conclusion of a section that does not apply, for the reason <see cref="PrintedLines"/> does not
-    /// either.
+    /// 「本案適用」 would read as a section whose condition was never tested — and it prints the
+    /// conclusion of a section that does not apply only when that conclusion is a
+    /// <see cref="Findings"/> row, for the reason <see cref="PrintedLines"/> prints it.
     /// </remarks>
     public string SummaryText
     {
@@ -466,13 +526,15 @@ public sealed class ReviewTableSection
                 ReviewTableSectionSourceText.Label(Source),
                 Applicability.Text);
 
-            if (!Applicability.IsApplicable || Verdict.Count == 0) return text;
+            // 不適用 reports only what still needs answering; 適用 reports the conclusion as it is.
+            var reported = Applicability.IsApplicable ? Verdict : Findings;
+            if (reported.Count == 0) return text;
 
-            text += "；" + Verdict[0].Text;
-            if (Verdict.Count > 1)
+            text += "；" + reported[0].Text;
+            if (reported.Count > 1)
             {
                 text += string.Format(
-                    CultureInfo.InvariantCulture, VerdictDetailSuffixFormat, Verdict.Count - 1);
+                    CultureInfo.InvariantCulture, VerdictDetailSuffixFormat, reported.Count - 1);
             }
 
             return text;

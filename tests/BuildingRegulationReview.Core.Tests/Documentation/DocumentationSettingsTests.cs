@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using BuildingRegulationReview.Application.Documentation;
 using BuildingRegulationReview.Application.Reviews;
+using BuildingRegulationReview.Domain.Regions;
 using Xunit;
 
 namespace BuildingRegulationReview.Core.Tests.Documentation;
@@ -302,11 +303,43 @@ public class DocumentationSettingsTests
         // room the legend will actually get is only known once the plan has been placed, and the
         // legend has to be drawn before that to ask for its slot at all — so the bound is one no
         // arrangement could beat, and a column that then does not fit is reported, not shortened.
-        Assert.Equal(settings.Layout.ContentRegion.HeightMm, settings.LegendHeightLimitMm, 6);
+        Assert.Equal(settings.Layout.ContentRegion.HeightMm, settings.LegendHeightLimitMm!.Value, 6);
         Assert.True(settings.LegendHeightLimitMm > 0);
 
         var shorter = settings.WithLayout(settings.Layout.WithPaper(420, 297));
         Assert.True(shorter.LegendHeightLimitMm < settings.LegendHeightLimitMm);
+    }
+
+    [Fact]
+    public void PaperWithNoRoomLeftAtAllLeavesTheLegendUnflowedRatherThanBrokenHeighted()
+    {
+        // A5 asked for in the panel's 紙張寬／紙張高 fields or the paperWidthMm tool parameter — 148 is
+        // inside the 50–2000 both of them accept. Paper narrower than the 170 mm title block strip:
+        // WithChosenPaper brings the strip along, re-anchored, and it now covers the whole sheet, so
+        // nothing is left over and there is no height to flow a column at.
+        var settings = DocumentationSettings.Default;
+        var noRoom = settings.WithLayout(settings.Layout.WithChosenPaper(148, 210));
+
+        Assert.True(noRoom.Layout.ContentRegion.IsEmpty);
+
+        // Null, not 0. Zero is not a height Draw accepts, so handing it one turned a sheet that is
+        // too small into an internal ArgumentOutOfRangeException surfaced in English through the use
+        // case's catch-all; the sheet being too small is what SheetLayout.Arrange reports.
+        Assert.Null(noRoom.LegendHeightLimitMm);
+
+        var legend = new ReviewLegendModel(new[]
+        {
+            new LegendBlock(LegendBlockKind.ColorKey, new[]
+            {
+                new LegendRow("未符合", "紅色", new ZoneColor(220, 38, 38))
+            })
+        });
+
+        var drawing = legend.Draw(noRoom);
+        Assert.NotEmpty(drawing.Lines);
+
+        var slot = legend.SlotRequest("legend", noRoom);
+        Assert.Equal(drawing.HeightMm, slot.MinHeightMm, 9);
     }
 
     [Fact]

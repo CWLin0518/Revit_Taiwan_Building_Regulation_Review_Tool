@@ -163,6 +163,14 @@ namespace BuildingRegulationReview.Mcp.FireReview
             };
         }
 
+        /// <summary>
+        /// What a section says when the tool that produced it does not recompute the table —
+        /// <c>fire_review_document_get_output</c>. Said out loud rather than left to a missing key,
+        /// and it names where the answer does come from.
+        /// </summary>
+        internal const string UnavailableWithoutRun =
+            "本案適用性與結論不在讀回工具的範圍內（這一趟沒有重算圖說），請改用 fire_review_document_run（可先 dryRun=true）取得。";
+
         private static JsonValue Section(ReviewTableSectionDefinition definition, ReviewTableSection section)
         {
             var result = new JsonObject
@@ -181,7 +189,21 @@ namespace BuildingRegulationReview.Mcp.FireReview
                 ["symbol"] = Symbol(section?.Symbol ?? definition.Symbol)
             };
 
-            if (section == null) return result;
+            if (section == null)
+            {
+                // 「這個工具給不出來」要說出來，不能用缺鍵表示：缺鍵在代理端讀成 undefined，
+                // `section.verdict.length === 0` 這種最自然的寫法會把它當成「這一節沒有任何發現」。
+                // 父層的 fromThisRun 不夠顯眼，所以每一節自己也講一次，並指出去哪裡拿（V-48 第 4 項）。
+                result["fromThisRun"] = false;
+                result["applicability"] = null;
+                result["verdict"] = null;
+                result["lines"] = null;
+                result["text"] = null;
+                result["unavailable"] = UnavailableWithoutRun;
+                return result;
+            }
+
+            result["fromThisRun"] = true;
 
             // 適用性的三個狀態不折成兩個：「本案不適用」與「本案資料不足」是兩個不同的發現，理由也
             // 一併給出去（根 SPEC §18 第 5 項）。文字一律是 Application 層寫的，這裡不另外造句。
@@ -193,7 +215,10 @@ namespace BuildingRegulationReview.Mcp.FireReview
                 ["text"] = section.Applicability.Text
             };
 
-            // 不適用的節沒有結論（PrintedLines 也不印），所以這裡是空陣列而不是一行像判定的字樣。
+            // 這是「算出來的結論」，不等於「印在圖紙上的結論」：不適用的節只印未符合與待確認的列
+            // （ReviewTableSection.PrintedLines），符合的列算得出來但不印。兩者差在哪裡逐列講明，
+            // 代理才不會把 verdict 的列數當成 lines 的列數，或反過來以為沒印就是沒算。
+            var findings = section.Findings;
             result["verdict"] = new JsonArray(section.Verdict.Select(row => (JsonValue)new JsonObject
             {
                 ["text"] = row.Text,
@@ -201,10 +226,13 @@ namespace BuildingRegulationReview.Mcp.FireReview
                 ["value"] = row.Value,
                 ["status"] = JsonValue.Of(row.Status),
                 ["statusText"] = row.Status.HasValue ? ReviewStatusText.Label(row.Status.Value) : null,
+                ["isFinding"] = findings.Contains(row),
+                ["printed"] = section.Applicability.IsApplicable || findings.Contains(row),
 
                 // 讀者從一個未符合追回結果靠的就是這個，所以明細列一定要帶得出去（表格規格 §5.1）。
                 ["resultId"] = JsonValue.Of(row.ResultId)
             }));
+            result["findingCount"] = findings.Count;
 
             result["lines"] = JsonValue.Array(section.Lines);
             result["text"] = section.SummaryText;

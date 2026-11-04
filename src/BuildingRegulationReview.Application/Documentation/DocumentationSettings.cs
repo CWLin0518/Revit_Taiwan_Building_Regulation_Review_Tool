@@ -211,8 +211,20 @@ public sealed class DocumentationSettings
     /// <see cref="SheetLayoutIssueKind.DoesNotFit"/> and the whole run is rolled back, which is what
     /// 「兩欄都放不下時…整趟不留」 asks for. Flowing at a guessed, tighter figure would move 條文 into
     /// the next column on sheets where it was never necessary.
+    /// <para>
+    /// Null when the template leaves no content region at all — paper so small the title block's
+    /// reserved strip covers the whole sheet. There is no height to flow at then, and inventing one
+    /// (0, or any positive guess) would make the legend the thing that fails: zero is not a height
+    /// <see cref="ReviewLegendModel.Draw(double, double?, int, int, double?)"/> accepts, so it threw
+    /// an internal English <see cref="ArgumentOutOfRangeException"/> through the use case's catch-all
+    /// and buried the real finding. The real finding is the sheet's, and
+    /// <see cref="SheetLayout.Arrange"/> already reports it as
+    /// <see cref="SheetLayoutIssueKind.NoContentRegion"/> in words the user can act on, so the legend
+    /// draws unflowed and lets that report stand.
+    /// </para>
     /// </remarks>
-    public double LegendHeightLimitMm => Math.Max(0, Layout.ContentRegion.HeightMm);
+    public double? LegendHeightLimitMm =>
+        Layout.ContentRegion.IsEmpty ? (double?)null : Layout.ContentRegion.HeightMm;
 
     /// <summary>
     /// The width the legend is actually laid out to: <see cref="LegendMaxWidthMm"/> when one was

@@ -178,7 +178,7 @@ C-28 剩下的一半成立；C-31 用兩組參數各跑 `dryRun` 一真一假、
 | **V-45** | 圖說設定的欄位 UI 與 MCP 參數（SPEC §12.3、原則 1、4；P4-T05、C-27） | 🟡 **11-02 第 25 輪：第 10 項通過、第 11 項確認驗不到，其餘九項仍未驗。** 第 10 項（紙張欄位真的改得動排版）✅：`paperWidthMm=420`＋`paperHeightMm=297` 讓 `settings` 回 420 × 297、圖例寬限制 248.14 → **88.16 mm**、比例重算兩個視圖（plan 1:750、diagram 1:500 → 1:1500）；範圍擋拒也驗了——`paperWidthMm=10` 回「參數 paperWidthMm 必須介於 50 與 2000 之間。」、`paperHeightMm=5000` 回「參數 paperHeightMm 必須介於 50 與 2000 之間。」 | 其餘九項：「圖說設定」摺疊面板的十個欄位與預設值、兩個下拉列出的是這個專案的圖框與樣板、欄位真的改變圖例尺寸與用到的圖框、驗不過就不送出且「重新檢查」不受影響、執行中欄位停用、MCP 的 `choices` 與下拉逐字相同、MCP 參數與面板同效、沒傳就是預設、指定不存在的圖框不被悄悄替換、第 11 項**圖框量得出尺寸時以圖框為準**本專案**驗不到**：A0、A3 兩個圖框都讀不出 `SHEET_WIDTH`／`SHEET_HEIGHT`（已與使用者確認不再嘗試）；第 10 項已於第 25 輪通過（詳第 3.1 節） | 其餘九項下次開 Revit 時驗 |
 | **V-46** | Code review 修正後的行為（P4-T05，ARCHITECTURE §6.2.14） | ⛔ 11-01 未驗（Revit 未開、MCP 未啟動） | 全部六項：排版預覽期間 Revit 主視窗被停用、試跑不回傳圖例 id、切換專案關掉舊視窗、超範圍訊息講得出紙張尺寸、視窗配色對齊面板、失敗後不卡忙碌（詳第 3.1 節） | 下次開 Revit |
 | **V-47** | 檢討表的圖式樣式（P4-T3R 第 4 步，ARCHITECTURE §6.2.24） | ⛔ 11-04 未驗（Revit 未開、MCP 未啟動） | 六個圖式各畫得出自己的樣本、型別名稱穩定且重跑不累積、三段 fallback 都留警告、重跑比對不因樣本而永遠「需更新」、dryRun 不留型別（詳第 3.1 節） | 下次開 Revit |
-| **V-48** | 檢討表的 MCP 輸出與面板欄位（P4-T3R 第 5 步，ARCHITECTURE §6.2.25） | ⛔ 11-05 未驗（Revit 未開、MCP 未啟動） | `_run` 回得出七節的判定來源／適用性／結論、人工節不帶像判定的字樣、`_get_output` 只給固定部分且 `fromThisRun=false`、`reviewTableColumns` 參數與面板下拉走同一個設定（詳第 3.1 節） | 下次開 Revit |
+| **V-48** | 檢討表的 MCP 輸出與面板欄位（P4-T3R 第 5 步，ARCHITECTURE §6.2.25） | ⛔ 11-05 未驗（Revit 未開、MCP 未啟動） | `_run` 回得出七節的判定來源／適用性／結論、人工節不帶像判定的字樣、`_get_output` 只給固定部分且每一節的四個鍵明確為 `null`、`reviewTableColumns` 參數與面板下拉走同一個設定；另含 code review 的 C-1（小紙張要回中文訊息，不是英文內部例外）與 C-2（不適用的節不吞掉未符合）共 12 項（詳第 3.1 節） | 下次開 Revit |
 
 ---
 
@@ -797,6 +797,8 @@ Core 測試驗不到的那幾項（都要 Revit／MCP）。清單與理由見
    `fire_review_document_run {"dryRun":true}` → 跑完後專案裡**不應**出現
    `防火檢討圖式 *` 型別、`BCR_防火檢討_*` 填滿樣式與線樣式。
 8. **平面圖與圖例取同一個型別**（本步驟不適用，留著備查）：平面圖的區劃種類著色**尚未實作**，
+   做出來之後要回來驗「表上的樣本與圖上的網格是同一種」。
+
 **V-48 檢討表的 MCP 輸出與面板欄位**（2026-11-05 登記，P4-T3R 第 5 步）。檢討表七節的判定來源／適用性／
 結論接進 MCP，欄數設定接進兩邊（規格 [`rules/compartment-review-table.md`](../tools/fire-review/rules/compartment-review-table.md) §5.3、
 [fire-review/ARCHITECTURE.md](../tools/fire-review/ARCHITECTURE.md) §6.2.25）。這三個檔案都在外掛專案
@@ -815,8 +817,10 @@ Core 測試驗不到的那幾項（都要 Revit／MCP）。清單與理由見
    `Undetermined` 之一；後兩者的 `reason` **不得為空字串**，`text` 以「本案不適用：」或
    「本案資料不足：」開頭。第三、四、七節在任何模型上都應是 `Undetermined`（Q-1／Q-2／Q-4）。
 4. **`_get_output` 只給固定部分且說出來**：`fire_review_document_get_output` →
-   `reviewTable.fromThisRun` 為 `false`、七節都有 `source`／`sourceText`／`legalReference`／`symbol`，
-   但**沒有** `applicability`、`verdict`、`lines`、`text` 四個欄位（不是空值，是不存在）。
+   `reviewTable.fromThisRun` 為 `false`、七節都有 `source`／`sourceText`／`legalReference`／`symbol`；
+   每一節自己也帶 `fromThisRun: false`，`applicability`／`verdict`／`lines`／`text` 四個鍵**明確為
+   `null`**（不是缺鍵，也不是空陣列——缺鍵會被代理讀成「這一節沒有任何發現」），並帶一句
+   `unavailable` 指向 `fire_review_document_run`（code review I-2）。
 5. **`verdict` 追得回結果**：找一個有未符合的套件跑 `_run`，第一或第二節的 `verdict` 要有多於一列，
    首列是 `◎…→未符合`，後續列各帶 `resultId`（非 null）與 `statusText`；把 `resultId` 餵給
    `fire_review_describe_result` 要查得到同一筆。
@@ -833,8 +837,20 @@ Core 測試驗不到的那幾項（都要 Revit／MCP）。清單與理由見
    兩個選項是「雙欄（左一、二節）」與「單欄依序」，預設選中雙欄；「把區劃單線圖放上圖紙」勾選框
    移到自己一列且沒有被擠掉。選「單欄依序」按預覽，排出來的圖例要與第 8 項 `reviewTableColumns=1`
    的尺寸一致（面板與 MCP 走同一段 use case，原則 1）。
-
-   做出來之後要回來驗「表上的樣本與圖上的網格是同一種」。
+10. **小紙張被擋下時說的是中文、而且擋的是紙張**（code review C-1 的回歸修正）：
+    `fire_review_document_run {"dryRun":true,"paperWidthMm":148,"paperHeightMm":210}`
+    （148 在 schema 宣告的 50～2000 內，且小於 170 mm 圖框保留區）→ 回報的 `blocked`／需人工處理
+    必須是**版面放不下**的中文訊息（`NoContentRegion`／`DoesNotFit` 那一路），**不得**出現
+    `A column height limit must be a positive, finite number` 這種英文內部例外訊息。
+11. **不適用的節不會吞掉未符合**（code review C-2）：找一個第一節（面積區劃）判定為「本案不適用」
+    （非防火構造），但用人工覆寫把其中一筆結果改成「未符合」的套件 → `_run` 的第一節
+    `applicability.isApplicable` 為 `false`、`findingCount` ≥ 1，`lines` 裡在「本案不適用：…」之後
+    要出現「※本節判定為不適用，但檢討結果仍有下列未符合或待確認項目，請一併確認。」與該筆未符合；
+    圖例視圖上也要看得到這幾行。`verdict[]` 每一列帶 `isFinding` 與 `printed`，且 `printed` 為
+    `true` 的列數等於 `lines` 裡的結論行數。
+12. **沒有結果的節不會多印一次空話**：一個完全沒跑過檢討的套件 → 第一、二節的
+    `findingCount` 為 `0`，`lines` 裡**不出現**第 11 項那句「※本節判定為不適用…」
+    （「本次檢討未產生…結果」這句話適用性那一行已經說過）。
 
 V-34 於 10-30 在原始檔驗完（log 第 20 輪），第 6～8 項不需驗證（第 3.2 節）。以下保留當時的驗證步驟備查。
 
